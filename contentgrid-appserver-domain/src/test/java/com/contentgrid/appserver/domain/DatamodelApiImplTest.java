@@ -2738,9 +2738,12 @@ class DatamodelApiImplTest {
             Mockito.when(queryEngine.update(any(), any(), any(), any(), preconditionCaptor.capture(), any()))
                     .thenReturn(new UpdateResult(entityData, entityData));
 
-            datamodelApi.updateLink(DOCUMENT_APPLICATION,
-                    LinkRequest.forLink(DOCUMENT.getName(), entityId, FTS_LINK.getIdentity(), mustMatchVersionConstraint),
-                    new StringDataEntry("UPDATED_TEXT"), AuthorizationContext.allowAll());
+            datamodelApi.updateLink(
+                    DOCUMENT_APPLICATION,
+                    LinkRequest.forLink(DOCUMENT.getName(), entityId, FTS_LINK.getIdentity())
+                            .withVersionConstraint(mustMatchVersionConstraint),
+                    new StringDataEntry("UPDATED_TEXT"),
+                    AuthorizationContext.allowAll());
 
             var precondition = preconditionCaptor.getValue();
             // The locked row still has the text the version constraint was based on: update may proceed
