@@ -6,6 +6,7 @@ import com.contentgrid.appserver.autoconfigure.database.ApplicationSchemaCreator
 import com.contentgrid.appserver.autoconfigure.json.schema.ApplicationResolverAutoConfiguration;
 import com.contentgrid.appserver.query.engine.api.QueryEngine;
 import com.contentgrid.appserver.query.engine.api.TableCreator;
+import com.contentgrid.appserver.query.engine.jooq.EntityHistoryStore;
 import com.contentgrid.appserver.query.engine.jooq.JOOQQueryEngine;
 import com.contentgrid.appserver.query.engine.jooq.JOOQTableCreator;
 import com.contentgrid.appserver.query.engine.jooq.TransactionalQueryEngine;
@@ -48,9 +49,16 @@ public class JOOQQueryEngineAutoConfiguration {
     }
 
     @Bean
+    EntityHistoryStore entityHistoryStore(DSLContextResolver dslContextResolver) {
+        return new EntityHistoryStore(dslContextResolver);
+    }
+
+    @Bean
     QueryEngine jooqQueryEngine(DSLContextResolver dslContextResolver, JOOQCountStrategy countStrategy,
-            PlatformTransactionManager transactionManager) {
-        return new TransactionalQueryEngine(new JOOQQueryEngine(dslContextResolver, countStrategy), transactionManager);
+            EntityHistoryStore entityHistoryStore, PlatformTransactionManager transactionManager) {
+        return new TransactionalQueryEngine(
+                new JOOQQueryEngine(dslContextResolver, countStrategy, entityHistoryStore),
+                transactionManager);
     }
 
     @Bean
@@ -67,8 +75,8 @@ public class JOOQQueryEngineAutoConfiguration {
     }
 
     @Bean
-    TableCreator jooqTableCreator(DSLContextResolver dslContextResolver) {
-        return new JOOQTableCreator(dslContextResolver);
+    TableCreator jooqTableCreator(DSLContextResolver dslContextResolver, EntityHistoryStore entityHistoryStore) {
+        return new JOOQTableCreator(dslContextResolver, entityHistoryStore);
     }
 
     @Bean

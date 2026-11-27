@@ -32,6 +32,7 @@ import com.contentgrid.appserver.application.model.values.PathSegmentName;
 import com.contentgrid.appserver.application.model.values.RelationName;
 import com.contentgrid.appserver.application.model.values.SchemaName;
 import com.contentgrid.appserver.application.model.values.TableName;
+import com.contentgrid.appserver.application.model.exceptions.InvalidArgumentModelException;
 import com.contentgrid.appserver.application.model.json.exceptions.InvalidAttributeTypeException;
 import com.contentgrid.appserver.application.model.json.exceptions.InvalidJsonException;
 import com.contentgrid.appserver.application.model.json.exceptions.SchemaValidationException;
@@ -523,6 +524,158 @@ class DefaultApplicationSchemaConverterTest {
                     "settings": {}
                 }
                 """));
+    }
+
+    private static final String VERSIONING_ENABLED_ENTITY_JSON = """
+            {
+                "$schema": "https://contentgrid.cloud/schemas/application-schema.json",
+                "applicationName": "versioned-application",
+                "version": "1.0.0",
+                "entities": [
+                    {
+                        "name": "company_invoice",
+                        "table": "company_invoice",
+                        "pathSegment": "company-invoices",
+                        "linkName": "company-invoices",
+                        "versioningEnabled": %s,
+                        "primaryKey": {
+                            "name": "id",
+                            "type": "simple",
+                            "columnName": "id",
+                            "dataType": "uuid",
+                            "flags": [
+                                "readOnly"
+                            ]
+                        },
+                        "attributes": [
+                            {
+                                "name": "number",
+                                "type": "simple",
+                                "columnName": "number",
+                                "dataType": "text"
+                            }
+                        ]
+                    }
+                ],
+                "relations": [],
+                "settings": {}
+            }
+            """;
+
+    @Test
+    void versioningEnabledIsReadFromJson() throws Exception {
+        var app = convert(VERSIONING_ENABLED_ENTITY_JSON.formatted(true));
+
+        var entity = app.getRequiredEntityByName(EntityName.of("company_invoice"));
+        assertTrue(entity.isVersioningEnabled());
+    }
+
+    @Test
+    void versioningIsDisabledWhenAbsentFromJson() throws Exception {
+        var app = convert(VERSIONING_ENABLED_ENTITY_JSON.formatted(false));
+
+        var entity = app.getRequiredEntityByName(EntityName.of("company_invoice"));
+        assertFalse(entity.isVersioningEnabled());
+    }
+
+    @Test
+    void versioningOptInRoundTripsJson() throws Exception {
+        var jsonSource = VERSIONING_ENABLED_ENTITY_JSON.formatted(true);
+        var converter = new DefaultApplicationSchemaConverter();
+        var app = converter.convert(new ByteArrayInputStream(jsonSource.getBytes(StandardCharsets.UTF_8)));
+
+        var out = new ByteArrayOutputStream();
+        converter.toJson(app, out);
+
+        assertThat(out.toString(StandardCharsets.UTF_8), sameJSONAs(jsonSource));
+    }
+
+    @Test
+    void versioningOptOutIsOmittedFromJson() throws Exception {
+        var jsonSource = VERSIONING_ENABLED_ENTITY_JSON.formatted(false).replace("\"versioningEnabled\": false,", "");
+        var converter = new DefaultApplicationSchemaConverter();
+        var app = converter.convert(new ByteArrayInputStream(jsonSource.getBytes(StandardCharsets.UTF_8)));
+
+        var out = new ByteArrayOutputStream();
+        converter.toJson(app, out);
+
+        assertThat(out.toString(StandardCharsets.UTF_8), sameJSONAs(jsonSource));
+    }
+
+    @Test
+    void versioningIsRejectedOnRelationEndpoint() {
+        var json = """
+                {
+                    "$schema": "https://contentgrid.cloud/schemas/application-schema.json",
+                    "applicationName": "versioned-relation-application",
+                    "version": "1.0.0",
+                    "entities": [
+                        {
+                            "name": "company",
+                            "table": "company",
+                            "pathSegment": "companies",
+                            "linkName": "companies",
+                            "versioningEnabled": true,
+                            "primaryKey": {
+                                "name": "id",
+                                "type": "simple",
+                                "columnName": "id",
+                                "dataType": "uuid",
+                                "flags": [
+                                    "readOnly"
+                                ]
+                            },
+                            "attributes": [
+                                {
+                                    "name": "name",
+                                    "type": "simple",
+                                    "columnName": "name",
+                                    "dataType": "text"
+                                }
+                            ]
+                        },
+                        {
+                            "name": "personal_bill",
+                            "table": "personal_bill",
+                            "pathSegment": "personal-bills",
+                            "linkName": "personal-bills",
+                            "primaryKey": {
+                                "name": "id",
+                                "type": "simple",
+                                "columnName": "id",
+                                "dataType": "uuid",
+                                "flags": [
+                                    "readOnly"
+                                ]
+                            }
+                        }
+                    ],
+                    "relations": [
+                        {
+                            "type": "one-to-many",
+                            "sourceEndpoint": {
+                                "entityName": "company"
+                            },
+                            "targetEndpoint": {
+                                "entityName": "personal_bill",
+                                "name": "personalBills",
+                                "pathSegment": "personal-bills",
+                                "linkName": "personal-bills"
+                            },
+                            "sourceReference": "company_id"
+                        }
+                    ]
+                }
+                """;
+
+        var exception = assertThrows(InvalidArgumentModelException.class, () -> convert(json));
+        assertTrue(exception.getMessage().contains("company"));
+        assertTrue(exception.getMessage().contains("relation"));
+    }
+
+    private static Application convert(String json) throws InvalidJsonException {
+        return new DefaultApplicationSchemaConverter().convert(
+                new ByteArrayInputStream(json.getBytes(StandardCharsets.UTF_8)));
     }
 
     private static Entity getEntity(String name, String description, String table) {

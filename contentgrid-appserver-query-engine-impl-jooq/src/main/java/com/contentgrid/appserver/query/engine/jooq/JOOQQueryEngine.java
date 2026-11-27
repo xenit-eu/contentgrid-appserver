@@ -104,6 +104,9 @@ public class JOOQQueryEngine implements QueryEngine {
     @NonNull
     private final JOOQCountStrategy countStrategy;
 
+    @NonNull
+    private final EntityHistoryStore historyStore;
+
     private static final JOOQThunkExpressionResolver RESOLVER = new JOOQThunkExpressionResolver();
 
     private static final TimeBasedEpochRandomGenerator uuidGenerator = Generators.timeBasedEpochRandomGenerator(); // uuid v7 generator
@@ -309,6 +312,10 @@ public class JOOQQueryEngine implements QueryEngine {
 
         assertPermission(application, insertedData.getIdentity().toRequest(), permitCreatePredicate);
 
+        if (entity.isVersioningEnabled()) {
+            historyStore.insertInitialRevision(application, entity, insertedData.getId());
+        }
+
         createEventConsumer.onEntityCreate(application, insertedData);
 
         return insertedData;
@@ -347,6 +354,11 @@ public class JOOQQueryEngine implements QueryEngine {
 
         var attributeFields = JOOQUtils.resolveAttributeFields(entity);
         var updatedFields = dslContext.newRecord(attributeFields);
+
+        if (entity.isVersioningEnabled()) {
+            // Serialize concurrent writers before reading the state that the snapshot is compared with
+            historyStore.lockCurrentRow(application, entity, id);
+        }
 
         for (var pair : EntityDataConverter.convert(data, entity)) {
             updatedFields.set(pair.field(), pair.value());
@@ -394,6 +406,10 @@ public class JOOQQueryEngine implements QueryEngine {
                 }
 
                 assertPermission(application, newValue.getIdentity().toRequest(), permitUpdatePredicate);
+            }
+
+            if (entity.isVersioningEnabled()) {
+                historyStore.insertUpdateRevision(application, entity, id, oldValue, newValue);
             }
 
             updateEventConsumer.onEntityUpdate(application, oldValue, newValue);

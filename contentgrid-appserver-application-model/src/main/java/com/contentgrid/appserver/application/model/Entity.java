@@ -91,6 +91,7 @@ public class Entity implements HasAttributes, Translatable<EntityTranslations> {
      * @param searchFilters list of search filters for this entity
      * @param sortableFields list of fields by which this entity can be sorted
      * @param links list of links for this entity
+     * @param versioningEnabled whether every successful change of this entity is recorded as a numbered revision
      * @throws DuplicateElementException if duplicate attributes, search filters, or sortable fields are found
      * @throws InvalidArgumentModelException if a sortable field doesn't reference an attribute on this entity
      * @throws InvalidAttributeTypeException if primary key has an invalid type
@@ -106,8 +107,10 @@ public class Entity implements HasAttributes, Translatable<EntityTranslations> {
             SimpleAttribute primaryKey,
             @Singular Collection<SearchFilter> searchFilters,
             @Singular Collection<SortableField> sortableFields,
-            @Singular Collection<EntityLink> links
+            @Singular Collection<EntityLink> links,
+            boolean versioningEnabled
     ) {
+        this.versioningEnabled = versioningEnabled;
         this.name = name;
         this.pathSegment = pathSegment;
         this.translations = translations
@@ -271,6 +274,11 @@ public class Entity implements HasAttributes, Translatable<EntityTranslations> {
     Collection<EntityLink> links = new ArrayList<>();
 
     /**
+     * Whether every successful change of this entity is recorded as a numbered revision.
+     */
+    boolean versioningEnabled;
+
+    /**
      * @deprecated use {@link #getTranslations(UserLocales)} instead
      */
     @Deprecated(forRemoval = true)
@@ -385,7 +393,8 @@ public class Entity implements HasAttributes, Translatable<EntityTranslations> {
                         additionalFilters.stream()
                 ).toList(),
                 sortableFields.values(),
-                links
+                links,
+                versioningEnabled
         );
     }
 

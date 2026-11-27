@@ -110,6 +110,11 @@
                 }
               ]
             }
+          },
+          "versioningEnabled": {
+            "type": "boolean",
+            "description": "Whether every successful change of this entity is recorded as a numbered revision. Entities that are the endpoint of a relation cannot enable versioning.",
+            "default": false
           }
         },
         "required": [

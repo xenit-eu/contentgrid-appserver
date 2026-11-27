@@ -2,6 +2,7 @@ package com.contentgrid.appserver.query.engine.jooq.test;
 
 import com.contentgrid.appserver.query.engine.api.QueryEngine;
 import com.contentgrid.appserver.query.engine.api.TableCreator;
+import com.contentgrid.appserver.query.engine.jooq.EntityHistoryStore;
 import com.contentgrid.appserver.query.engine.jooq.JOOQQueryEngine;
 import com.contentgrid.appserver.query.engine.jooq.JOOQTableCreator;
 import com.contentgrid.appserver.query.engine.jooq.TransactionalQueryEngine;
@@ -36,13 +37,18 @@ public class TestApplication {
     }
 
     @Bean
-    public TableCreator jooqTableCreator(DSLContextResolver dslContextResolver) {
-        return new JOOQTableCreator(dslContextResolver);
+    public EntityHistoryStore entityHistoryStore(DSLContextResolver dslContextResolver) {
+        return new EntityHistoryStore(dslContextResolver);
     }
 
     @Bean
-    public JOOQQueryEngine jooqQueryEngine(DSLContextResolver dslContextResolver) {
-        return new JOOQQueryEngine(dslContextResolver, new JOOQTimedCountStrategy(Duration.ofMillis(500)));
+    public TableCreator jooqTableCreator(DSLContextResolver dslContextResolver, EntityHistoryStore entityHistoryStore) {
+        return new JOOQTableCreator(dslContextResolver, entityHistoryStore);
+    }
+
+    @Bean
+    public JOOQQueryEngine jooqQueryEngine(DSLContextResolver dslContextResolver, EntityHistoryStore entityHistoryStore) {
+        return new JOOQQueryEngine(dslContextResolver, new JOOQTimedCountStrategy(Duration.ofMillis(500)), entityHistoryStore);
     }
 
     @Bean

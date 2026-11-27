@@ -1,0 +1,384 @@
+package com.contentgrid.appserver.query.engine.jooq;
+
+import com.contentgrid.appserver.application.model.Application;
+import com.contentgrid.appserver.application.model.Entity;
+import com.contentgrid.appserver.application.model.attributes.Attribute;
+import com.contentgrid.appserver.application.model.attributes.CompositeAttribute;
+import com.contentgrid.appserver.application.model.attributes.ContentAttribute;
+import com.contentgrid.appserver.application.model.attributes.MultivalueAttribute;
+import com.contentgrid.appserver.application.model.attributes.SimpleAttribute;
+import com.contentgrid.appserver.application.model.attributes.flags.CreatedDateFlag;
+import com.contentgrid.appserver.application.model.attributes.flags.CreatorFlag;
+import com.contentgrid.appserver.application.model.attributes.flags.ETagFlag;
+import com.contentgrid.appserver.application.model.attributes.flags.ModifiedDateFlag;
+import com.contentgrid.appserver.application.model.attributes.flags.ModifierFlag;
+import com.contentgrid.appserver.application.model.exceptions.InvalidArgumentModelException;
+import com.contentgrid.appserver.application.model.values.ColumnName;
+import com.contentgrid.appserver.application.model.values.TableName;
+import com.contentgrid.appserver.domain.values.EntityId;
+import com.contentgrid.appserver.query.engine.api.data.AttributeData;
+import com.contentgrid.appserver.query.engine.api.data.CompositeAttributeData;
+import com.contentgrid.appserver.query.engine.api.data.EntityData;
+import com.contentgrid.appserver.query.engine.api.exception.EntityHistoryUnavailableException;
+import com.contentgrid.appserver.query.engine.jooq.resolver.DSLContextResolver;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Stream;
+import lombok.NonNull;
+import lombok.RequiredArgsConstructor;
+import org.jooq.DSLContext;
+import org.jooq.DataType;
+import org.jooq.Field;
+import org.jooq.Table;
+import org.jooq.exception.DataAccessException;
+import org.jooq.impl.DSL;
+import org.jooq.impl.SQLDataType;
+
+/**
+ * Maintains the typed revision history table of an opted-in entity.
+ * <p>
+ * Every committed change of the current row is copied into the history table in the same transaction. History rows are
+ * immutable: a revision is inserted, never updated. The table is created by bootstrap mode, or by a deployment
+ * migration for deployments that bootstrap elsewhere; writes fail with {@link EntityHistoryUnavailableException} when
+ * neither provided it.
+ */
+@RequiredArgsConstructor
+public class EntityHistoryStore {
+
+    static final String TABLE_SUFFIX = "_history";
+
+    /**
+     * PostgreSQL silently truncates identifiers that are longer than this, which would make history tables or their
+     * constraints collide without warning.
+     */
+    static final int POSTGRES_IDENTIFIER_MAX_LENGTH = 63;
+
+    static final ColumnName ENTITY_ID_COLUMN = ColumnName.of("entity_id");
+    static final ColumnName REVISION_NUMBER_COLUMN = ColumnName.of("revision_number");
+    static final ColumnName LABEL_COLUMN = ColumnName.of("label");
+    static final ColumnName CREATED_AT_COLUMN = ColumnName.of("created_at");
+
+    static final Set<ColumnName> RESERVED_COLUMNS = Set.of(
+            ENTITY_ID_COLUMN, REVISION_NUMBER_COLUMN, LABEL_COLUMN, CREATED_AT_COLUMN);
+
+    static final String CREATED_LABEL = "Created";
+    static final String BASELINE_LABEL = "Baseline";
+    static final String METADATA_UPDATED_LABEL = "Metadata updated";
+    static final String FILE_REPLACED_LABEL = "File replaced";
+    static final String DOCUMENT_UPDATED_LABEL = "Document updated";
+
+    // Constraint names only have to be unique inside their own table, so short fixed names cannot collide
+    private static final String PRIMARY_KEY_CONSTRAINT = "history_pkey";
+    private static final String ENTITY_ID_FOREIGN_KEY_CONSTRAINT = "entity_id_fkey";
+
+    @NonNull
+    private final DSLContextResolver resolver;
+
+    /**
+     * The layout of the history table of one versioned entity.
+     */
+    record HistoryTable(
+            Table<?> table,
+            Field<UUID> entityId,
+            Field<Long> revisionNumber,
+            Field<String> label,
+            Field<Instant> createdAt,
+            List<Field<?>> snapshotFields
+    ) {
+
+        Field<?>[] insertFields() {
+            return Stream.concat(
+                    Stream.of(entityId, revisionNumber, label, createdAt),
+                    snapshotFields.stream()
+            ).toArray(Field[]::new);
+        }
+    }
+
+    static HistoryTable historyTable(@NonNull Entity entity) {
+        if (!entity.isVersioningEnabled()) {
+            throw new IllegalArgumentException("Entity %s does not have versioning enabled".formatted(entity.getName()));
+        }
+        var tableName = historyTableName(entity);
+        var snapshotFields = snapshotFields(entity);
+        return new HistoryTable(
+                DSL.table(DSL.name(tableName)),
+                DSL.field(DSL.name(ENTITY_ID_COLUMN.getValue()), SQLDataType.UUID),
+                DSL.field(DSL.name(REVISION_NUMBER_COLUMN.getValue()), SQLDataType.BIGINT),
+                DSL.field(DSL.name(LABEL_COLUMN.getValue()), SQLDataType.CLOB),
+                DSL.field(DSL.name(CREATED_AT_COLUMN.getValue()), SQLDataType.INSTANT),
+                snapshotFields
+        );
+    }
+
+    private static String historyTableName(@NonNull Entity entity) {
+        var tableName = entity.getTable().getValue();
+        var historyTableName = tableName + TABLE_SUFFIX;
+        if (historyTableName.getBytes(StandardCharsets.UTF_8).length > POSTGRES_IDENTIFIER_MAX_LENGTH) {
+            throw new InvalidArgumentModelException(
+                    "History table '%s' of entity %s is longer than the PostgreSQL identifier limit of %d bytes; shorten the table name"
+                            .formatted(historyTableName, entity.getName(), POSTGRES_IDENTIFIER_MAX_LENGTH));
+        }
+        return historyTableName;
+    }
+
+    private static List<Field<?>> snapshotFields(@NonNull Entity entity) {
+        var snapshotFields = entity.nestedAttributes()
+                .flatMap(entry -> switch (entry.getAttribute()) {
+                    // The ETag is not part of a revision; revisions are numbered separately
+                    case SimpleAttribute simpleAttribute when simpleAttribute.hasFlag(ETagFlag.class) ->
+                            Stream.empty();
+                    case SimpleAttribute simpleAttribute ->
+                            Stream.of(JOOQUtils.resolveField(simpleAttribute));
+                    case MultivalueAttribute multivalueAttribute ->
+                            Stream.of(JOOQUtils.resolveField(multivalueAttribute));
+                    case CompositeAttribute ignored -> Stream.empty();
+                })
+                .toList();
+
+        for (var field : snapshotFields) {
+            var columnName = ColumnName.of(field.getName());
+            if (RESERVED_COLUMNS.contains(columnName)) {
+                throw new InvalidArgumentModelException(
+                        "Column '%s' of entity %s collides with the reserved history column of the same name; rename the column to enable versioning"
+                                .formatted(columnName, entity.getName()));
+            }
+        }
+        return snapshotFields;
+    }
+
+    /**
+     * Fails when the history table of this entity cannot be addressed unambiguously in PostgreSQL.
+     */
+    void validateHistoryLayout(@NonNull Entity entity) {
+        historyTable(entity);
+    }
+
+    void createHistoryTable(@NonNull Application application, @NonNull Entity entity) {
+        var history = historyTable(entity);
+        var step = resolver.resolve(application)
+                .createTableIfNotExists(history.table())
+                .column(history.entityId(), notNull(history.entityId()))
+                .column(history.revisionNumber(), notNull(history.revisionNumber()))
+                .column(history.label(), notNull(history.label()))
+                .column(history.createdAt(), notNull(history.createdAt()));
+        for (var field : history.snapshotFields()) {
+            // A snapshot copies whatever the current row holds, including absent optional values
+            step = step.column(field, field.getDataType().nullable(true));
+        }
+        step.constraint(DSL.constraint(DSL.name(PRIMARY_KEY_CONSTRAINT))
+                        .primaryKey(history.entityId(), history.revisionNumber()))
+                .constraint(DSL.constraint(DSL.name(ENTITY_ID_FOREIGN_KEY_CONSTRAINT))
+                        .foreignKey(history.entityId())
+                        .references(JOOQUtils.resolveTable(entity), JOOQUtils.resolvePrimaryKey(entity))
+                        .onDeleteCascade())
+                .execute();
+    }
+
+    void dropHistoryTable(@NonNull Application application, @NonNull Entity entity) {
+        resolver.resolve(application)
+                .dropTableIfExists(historyTable(entity).table())
+                .execute();
+    }
+
+    /**
+     * Backfills revision 1 for every current row that has no revision yet.
+     * <p>
+     * This is repeatable: restarting the bootstrapping application does not create another baseline, and existing
+     * revisions are never rewritten.
+     */
+    void insertBaselineRevisions(@NonNull Application application, @NonNull Entity entity) {
+        var dslContext = resolver.resolve(application);
+        var history = historyTable(entity);
+        // Alias the current table and qualify the history column, so neither can be shadowed in the correlation
+        var currentAlias = TableName.of("baseline_current");
+        var current = JOOQUtils.resolveTable(entity, currentAlias);
+        var currentId = JOOQUtils.resolvePrimaryKey(currentAlias, entity);
+        var historyEntityId = DSL.field(
+                DSL.name(history.table().getName(), ENTITY_ID_COLUMN.getValue()), SQLDataType.UUID);
+        var hasRevisions = DSL.exists(DSL.selectOne()
+                .from(history.table())
+                .where(historyEntityId.eq(currentId)));
+
+        dslContext.insertInto(history.table(), history.insertFields())
+                .select(DSL.select(selectFields(history, currentId, 1L, BASELINE_LABEL))
+                        .from(current)
+                        .where(DSL.not(hasRevisions)))
+                .execute();
+    }
+
+    /**
+     * Locks the current row, so concurrent writers of the same entity serialize before taking a revision number.
+     */
+    void lockCurrentRow(@NonNull Application application, @NonNull Entity entity, @NonNull EntityId entityId) {
+        var dslContext = resolver.resolve(application);
+        var primaryKey = JOOQUtils.resolvePrimaryKey(entity);
+        dslContext.select(primaryKey)
+                .from(JOOQUtils.resolveTable(entity))
+                .where(primaryKey.eq(entityId.getValue()))
+                .forUpdate()
+                .fetchOptional();
+    }
+
+    /**
+     * Records revision 1 of a newly created entity.
+     */
+    void insertInitialRevision(@NonNull Application application, @NonNull Entity entity, @NonNull EntityId entityId) {
+        var dslContext = resolver.resolve(application);
+        var history = historyTable(entity);
+        try {
+            insertFromCurrentRow(dslContext, entity, history, entityId, 1L, CREATED_LABEL);
+        } catch (DataAccessException e) {
+            throw historyUnavailable(entity, e);
+        }
+    }
+
+    /**
+     * Records the resulting state of an update, unless the update did not change any versioned field.
+     */
+    void insertUpdateRevision(@NonNull Application application, @NonNull Entity entity, @NonNull EntityId entityId,
+            @NonNull EntityData previous, @NonNull EntityData updated) {
+        var label = labelForChange(entity, previous, updated);
+        if (label == null) {
+            // A metadata no-op, or a change that only touched generated audit fields or the ETag, is not a revision
+            return;
+        }
+        var dslContext = resolver.resolve(application);
+        var history = historyTable(entity);
+        try {
+            insertFromCurrentRow(dslContext, entity, history, entityId, nextRevisionNumber(dslContext, history, entityId), label);
+        } catch (DataAccessException e) {
+            throw historyUnavailable(entity, e);
+        }
+    }
+
+    private void insertFromCurrentRow(@NonNull DSLContext dslContext, @NonNull Entity entity,
+            @NonNull HistoryTable history, @NonNull EntityId entityId, long revisionNumber, @NonNull String label) {
+        var current = JOOQUtils.resolveTable(entity);
+        var currentId = JOOQUtils.resolvePrimaryKey(entity);
+        dslContext.insertInto(history.table(), history.insertFields())
+                .select(DSL.select(selectFields(history, currentId, revisionNumber, label))
+                        .from(current)
+                        .where(currentId.eq(entityId.getValue())))
+                .execute();
+    }
+
+    /**
+     * The fields selected from the current row, prefixed with the revision metadata.
+     * <p>
+     * The snapshot is copied from the committed current row, so it reuses the persisted content references instead of
+     * copying file bytes.
+     */
+    private Field<?>[] selectFields(@NonNull HistoryTable history, @NonNull Field<UUID> currentId,
+            long revisionNumber, @NonNull String label) {
+        return Stream.concat(
+                Stream.<Field<?>>of(
+                        currentId,
+                        DSL.val(revisionNumber, Long.class),
+                        DSL.val(label, String.class),
+                        DSL.currentTimestamp().cast(SQLDataType.INSTANT)),
+                history.snapshotFields().stream()
+        ).toArray(Field[]::new);
+    }
+
+    private long nextRevisionNumber(@NonNull DSLContext dslContext, @NonNull HistoryTable history,
+            @NonNull EntityId entityId) {
+        var highestRevision = dslContext.select(DSL.max(history.revisionNumber()))
+                .from(history.table())
+                .where(history.entityId().eq(entityId.getValue()))
+                .fetchOne(0, Long.class);
+        if (highestRevision == null) {
+            throw new EntityHistoryUnavailableException(
+                    "History table '%s' has no 'Baseline' revision for id %s; run the deployment migration that backfills revision 1 before writing"
+                            .formatted(history.table().getName(), entityId.getValue()));
+        }
+        return highestRevision + 1;
+    }
+
+    private static EntityHistoryUnavailableException historyUnavailable(@NonNull Entity entity, @NonNull DataAccessException cause) {
+        return new EntityHistoryUnavailableException(
+                "History table '%s' of entity %s is not available; create it through the deployment migration or bootstrap mode before writing"
+                        .formatted(entity.getTable().getValue() + TABLE_SUFFIX, entity.getName()), cause);
+    }
+
+    /**
+     * The label describing what changed between two committed states.
+     *
+     * @return the label of the new revision, or {@code null} when nothing versioned changed
+     */
+    static String labelForChange(@NonNull Entity entity, @NonNull EntityData previous, @NonNull EntityData updated) {
+        var change = Change.NONE;
+        for (var attribute : entity.getAttributes()) {
+            change = change.merge(detectChange(attribute,
+                    previous.getAttributeByName(attribute.getName()).orElse(null),
+                    updated.getAttributeByName(attribute.getName()).orElse(null)));
+        }
+        if (change.file() && change.metadata()) {
+            return DOCUMENT_UPDATED_LABEL;
+        }
+        if (change.file()) {
+            return FILE_REPLACED_LABEL;
+        }
+        if (change.metadata()) {
+            return METADATA_UPDATED_LABEL;
+        }
+        return null;
+    }
+
+    private static Change detectChange(@NonNull Attribute attribute, AttributeData before, AttributeData after) {
+        if (isGenerated(attribute)) {
+            return Change.NONE;
+        }
+        if (Objects.equals(before, after)) {
+            return Change.NONE;
+        }
+        return switch (attribute) {
+            case ContentAttribute ignored -> Change.FILE;
+            case CompositeAttribute compositeAttribute -> {
+                var change = Change.NONE;
+                for (var child : compositeAttribute.getAttributes()) {
+                    change = change.merge(detectChange(child,
+                            getAttribute(before, child),
+                            getAttribute(after, child)));
+                }
+                yield change;
+            }
+            case MultivalueAttribute ignored -> Change.METADATA;
+            case SimpleAttribute ignored -> Change.METADATA;
+        };
+    }
+
+    private static AttributeData getAttribute(AttributeData data, Attribute attribute) {
+        if (data instanceof CompositeAttributeData compositeAttributeData) {
+            return compositeAttributeData.getAttributeByName(attribute.getName()).orElse(null);
+        }
+        return null;
+    }
+
+    private static boolean isGenerated(@NonNull Attribute attribute) {
+        return attribute.hasFlag(ETagFlag.class)
+                || attribute.hasFlag(CreatedDateFlag.class)
+                || attribute.hasFlag(ModifiedDateFlag.class)
+                || attribute.hasFlag(CreatorFlag.class)
+                || attribute.hasFlag(ModifierFlag.class);
+    }
+
+    private record Change(boolean metadata, boolean file) {
+
+        static final Change NONE = new Change(false, false);
+        static final Change METADATA = new Change(true, false);
+        static final Change FILE = new Change(false, true);
+
+        Change merge(Change other) {
+            return new Change(this.metadata || other.metadata, this.file || other.file);
+        }
+    }
+
+    private static DataType<?> notNull(Field<?> field) {
+        return field.getDataType().nullable(false);
+    }
+
+}

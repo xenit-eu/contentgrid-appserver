@@ -100,6 +100,31 @@ configured on the appserver itself.
 | `contentgrid.appserver.query-engine.count.timeout` | Maximum time allowed for a count query before falling back to estimate. Accepts Spring `Duration` format (e.g. `500ms`, `5s`). | `500ms` | No |
 | `contentgrid.appserver.query-engine.bootstrap-tables` | Controls database table lifecycle on startup. `NONE` does nothing, `CREATE` creates tables, `CREATE_DROP` creates on start and drops on stop. | `NONE` | No |
 
+#### Entity versioning schema
+
+An entity with `"versioningEnabled": true` in the application blueprint keeps a typed revision history in a
+`<table>_history` table next to its current table. Every successful change copies the resulting current row into that
+table as one revision, in the same transaction; a metadata no-op or a rejected write adds no revision. The revision
+number is stored in `revision_number`, next to the server-generated `label` and `created_at`; these columns, together
+with the `entity_id` foreign key to the current row, are reserved. Because PostgreSQL silently truncates long
+identifiers, a versioned entity table name is limited to 55 bytes. Deleting the current row deletes its history
+through `ON DELETE CASCADE`.
+
+With `bootstrap-tables` set to `CREATE` or `CREATE_DROP`, the history tables are created and every existing current row
+receives revision 1 with label `Baseline`. That backfill is repeatable: restarting the Appserver does not create a
+second baseline and never rewrites existing revisions.
+
+Deployments that manage their schema with database migrations (the default `NONE`) must create the history table and its
+baseline revision in their deployment migration. When that did not happen, writes to the entity are refused instead of
+silently dropping revisions. Enabling versioning on a populated database therefore follows this sequence:
+
+1. Pause writes to the entity on all Appserver instances.
+2. Run the deployment migration: create `<table>_history` and backfill revision 1 with label `Baseline` from every
+   current row.
+3. Deploy the application model with `"versioningEnabled": true` and resume writes on version-aware instances only.
+
+Entities that are the endpoint of a relation cannot enable versioning; the application model rejects that.
+
 ### System
 
 These properties identify the running deployment and are used by both the actuator and event modules.

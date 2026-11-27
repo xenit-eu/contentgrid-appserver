@@ -19,6 +19,7 @@ import com.contentgrid.appserver.application.model.attributes.flags.CreatedDateF
 import com.contentgrid.appserver.application.model.attributes.flags.CreatorFlag;
 import com.contentgrid.appserver.application.model.attributes.flags.ModifiedDateFlag;
 import com.contentgrid.appserver.application.model.attributes.flags.ModifierFlag;
+import com.contentgrid.appserver.application.model.exceptions.InvalidArgumentModelException;
 import com.contentgrid.appserver.application.model.relations.ManyToManyRelation;
 import com.contentgrid.appserver.application.model.relations.ManyToOneRelation;
 import com.contentgrid.appserver.application.model.relations.OneToOneRelation;
@@ -207,6 +208,24 @@ class JOOQTableCreatorTest {
                     .build())
             .build();
 
+    private static final MultivalueAttribute INVOICE_TAGS = MultivalueAttribute.builder()
+            .name(AttributeName.of("tags"))
+            .column(ColumnName.of("tags"))
+            .itemType(Type.TEXT)
+            .build();
+
+    private static final Entity VERSIONED_INVOICE = Entity.builder()
+            .name(EntityName.of("company_invoice"))
+            .table(TableName.of("company_invoice"))
+            .pathSegment(PathSegmentName.of("company-invoices"))
+            .linkName(LinkName.of("company-invoices"))
+            .versioningEnabled(true)
+            .attribute(INVOICE_NUMBER)
+            .attribute(INVOICE_AMOUNT)
+            .attribute(INVOICE_CONTENT)
+            .attribute(INVOICE_TAGS)
+            .build();
+
     private static final ManyToOneRelation INVOICE_CUSTOMER = ManyToOneRelation.builder()
             .sourceEndPoint(RelationEndPoint.builder()
                     .entity(INVOICE.getName())
@@ -336,6 +355,27 @@ class JOOQTableCreatorTest {
         });
     }
 
+    private List<String> getConstraintColumns(String tableName, String constraintType) {
+        return jdbcTemplate.queryForList("""
+                SELECT kcu.column_name
+                FROM information_schema.table_constraints tc
+                JOIN information_schema.key_column_usage kcu
+                  ON kcu.constraint_name = tc.constraint_name AND kcu.constraint_schema = tc.constraint_schema
+                WHERE tc.table_schema = 'public' AND tc.table_name = ? AND tc.constraint_type = ?
+                ORDER BY kcu.ordinal_position
+                """, String.class, tableName, constraintType);
+    }
+
+    private String getForeignKeyDeleteRule(String tableName, String columnName) {
+        return jdbcTemplate.queryForObject("""
+                SELECT rc.delete_rule
+                FROM information_schema.referential_constraints rc
+                JOIN information_schema.key_column_usage kcu
+                  ON kcu.constraint_name = rc.constraint_name AND kcu.constraint_schema = rc.constraint_schema
+                WHERE kcu.table_schema = 'public' AND kcu.table_name = ? AND kcu.column_name = ?
+                """, String.class, tableName, columnName);
+    }
+
     @Test
     void applicationWithSimpleEntity() {
         var application = Application.builder()
@@ -356,6 +396,90 @@ class JOOQTableCreatorTest {
 
         // drop tables
         tableCreator.dropTables(application);
+        assertTrue(getTables("public").isEmpty());
+    }
+
+    @Test
+    void applicationWithVersionedEntity() {
+        var application = Application.builder()
+                .name(ApplicationName.of("versioned-entity-application"))
+                .entity(VERSIONED_INVOICE)
+                .build();
+
+        tableCreator.createTables(application);
+
+        var columnInfo = getColumnInfo("public", "company_invoice_history");
+        assertEquals(11, columnInfo.size());
+        assertEquals("uuid", columnInfo.get("entity_id"));
+        assertBigInt(columnInfo.get("revision_number"));
+        assertEquals("text", columnInfo.get("label"));
+        assertEquals("timestamptz", columnInfo.get("created_at"));
+        assertEquals("text", columnInfo.get("number"));
+        assertDecimal(columnInfo.get("amount"));
+        assertEquals("text", columnInfo.get("content__id"));
+        assertEquals("text", columnInfo.get("content__filename"));
+        assertEquals("text", columnInfo.get("content__mimetype"));
+        assertBigInt(columnInfo.get("content__length"));
+
+        // The snapshot keeps every typed column of the current row, including multi-value attributes
+        assertTextArray(getColumnInfo("public", "company_invoice_history").get("tags"));
+
+        var foreignKeys = getForeignKeys("public", "company_invoice_history");
+        assertEquals(1, foreignKeys.size());
+        assertEquals("company_invoice", foreignKeys.get("entity_id"));
+        assertEquals("CASCADE", getForeignKeyDeleteRule("company_invoice_history", "entity_id"));
+
+        var primaryKeyColumns = getConstraintColumns("company_invoice_history", "PRIMARY KEY");
+        assertEquals(List.of("entity_id", "revision_number"), primaryKeyColumns);
+
+        // Business uniqueness stays on the current table and is not inherited by history rows
+        assertTrue(getConstraintColumns("company_invoice", "UNIQUE").contains("number"));
+        assertTrue(getConstraintColumns("company_invoice_history", "UNIQUE").isEmpty());
+
+        tableCreator.dropTables(application);
+        assertTrue(getTables("public").isEmpty());
+    }
+
+    @Test
+    void versionedEntityWithTableNameExceedingIdentifierLimitIsRejected() {
+        var tooLongTableName = "a".repeat(56);
+        var application = Application.builder()
+                .name(ApplicationName.of("versioned-entity-application"))
+                .entity(Entity.builder()
+                        .name(EntityName.of("company_invoice"))
+                        .pathSegment(PathSegmentName.of("company-invoices"))
+                        .linkName(LinkName.of("company-invoices"))
+                        .table(TableName.of(tooLongTableName))
+                        .versioningEnabled(true)
+                        .build())
+                .build();
+
+        var exception = assertThrows(InvalidArgumentModelException.class, () -> tableCreator.createTables(application));
+        assertTrue(exception.getMessage().contains(tooLongTableName + "_history"));
+        assertTrue(exception.getMessage().contains("63"));
+        assertTrue(getTables("public").isEmpty());
+    }
+
+    @Test
+    void versionedEntityWithReservedHistoryColumnNameIsRejected() {
+        var application = Application.builder()
+                .name(ApplicationName.of("versioned-entity-application"))
+                .entity(Entity.builder()
+                        .name(EntityName.of("company_invoice"))
+                        .pathSegment(PathSegmentName.of("company-invoices"))
+                        .linkName(LinkName.of("company-invoices"))
+                        .table(TableName.of("company_invoice"))
+                        .versioningEnabled(true)
+                        .attribute(SimpleAttribute.builder()
+                                .name(AttributeName.of("billing_month"))
+                                .column(ColumnName.of("revision_number"))
+                                .type(Type.TEXT)
+                                .build())
+                        .build())
+                .build();
+
+        var exception = assertThrows(InvalidArgumentModelException.class, () -> tableCreator.createTables(application));
+        assertTrue(exception.getMessage().contains("revision_number"));
         assertTrue(getTables("public").isEmpty());
     }
 
