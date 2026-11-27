@@ -34,9 +34,11 @@ import com.contentgrid.appserver.query.engine.api.UpdateEventConsumer;
 import com.contentgrid.appserver.query.engine.api.UpdateResult;
 import com.contentgrid.appserver.query.engine.api.data.EntityCreateData;
 import com.contentgrid.appserver.query.engine.api.data.EntityData;
+import com.contentgrid.appserver.query.engine.api.data.EntityRevisionData;
 import com.contentgrid.appserver.query.engine.api.data.OffsetData;
 import com.contentgrid.appserver.query.engine.api.data.QueryPageData;
 import com.contentgrid.appserver.query.engine.api.data.RelationData;
+import com.contentgrid.appserver.query.engine.api.data.RevisionSliceData;
 import com.contentgrid.appserver.query.engine.api.data.SliceData;
 import com.contentgrid.appserver.query.engine.api.data.SortData;
 import com.contentgrid.appserver.query.engine.api.data.SortData.FieldSort;
@@ -207,6 +209,40 @@ public class JOOQQueryEngine implements QueryEngine {
             }
             return entityData;
         };
+    }
+
+    @Override
+    public RevisionSliceData findRevisions(@NonNull Application application, @NonNull EntityRequest entityRequest,
+            @NonNull ThunkExpression<Boolean> permitReadPredicate, @NonNull QueryPageData page)
+            throws QueryEngineException {
+        var entity = application.getRequiredEntityByName(entityRequest.getEntityName());
+        if (!entity.isVersioningEnabled()) {
+            // Versioning is opt-in: an entity that did not opt in has no revisions at all
+            return RevisionSliceData.builder().build();
+        }
+        return historyStore.findRevisions(application, entity, entityRequest.getEntityId(), permitReadPredicate, page);
+    }
+
+    @Override
+    public Optional<EntityRevisionData> findRevision(@NonNull Application application,
+            @NonNull EntityRequest entityRequest, long revisionNumber,
+            @NonNull ThunkExpression<Boolean> permitReadPredicate) throws QueryEngineException {
+        var entity = application.getRequiredEntityByName(entityRequest.getEntityName());
+        if (!entity.isVersioningEnabled()) {
+            return Optional.empty();
+        }
+        return historyStore.findRevision(application, entity, entityRequest.getEntityId(), revisionNumber,
+                permitReadPredicate);
+    }
+
+    @Override
+    public ItemCount countRevisions(@NonNull Application application, @NonNull EntityRequest entityRequest,
+            @NonNull ThunkExpression<Boolean> permitReadPredicate) throws QueryEngineException {
+        var entity = application.getRequiredEntityByName(entityRequest.getEntityName());
+        if (!entity.isVersioningEnabled()) {
+            return ItemCount.exact(0);
+        }
+        return historyStore.countRevisions(application, entity, entityRequest.getEntityId(), permitReadPredicate);
     }
 
     @Override

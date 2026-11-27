@@ -15,7 +15,9 @@ import com.contentgrid.appserver.query.engine.api.UnlinkEventConsumer;
 import com.contentgrid.appserver.query.engine.api.UpdateResult;
 import com.contentgrid.appserver.query.engine.api.data.EntityCreateData;
 import com.contentgrid.appserver.query.engine.api.data.EntityData;
+import com.contentgrid.appserver.query.engine.api.data.EntityRevisionData;
 import com.contentgrid.appserver.query.engine.api.data.QueryPageData;
+import com.contentgrid.appserver.query.engine.api.data.RevisionSliceData;
 import com.contentgrid.appserver.query.engine.api.data.SliceData;
 import com.contentgrid.appserver.query.engine.api.data.SortData;
 import com.contentgrid.appserver.query.engine.api.exception.ConcurrencyFailureException;
@@ -79,6 +81,32 @@ public class TransactionalQueryEngine implements QueryEngine {
             @NonNull ThunkExpression<Boolean> permitReadPredicate) throws QueryEngineException {
         return runInReadOnlyTransaction(() ->
                 delegate.findById(application, entityRequest, permitReadPredicate)
+        );
+    }
+
+    @Override
+    public RevisionSliceData findRevisions(@NonNull Application application, @NonNull EntityRequest entityRequest,
+            @NonNull ThunkExpression<Boolean> permitReadPredicate, @NonNull QueryPageData page)
+            throws QueryEngineException {
+        return runInReadOnlyTransaction(() ->
+                delegate.findRevisions(application, entityRequest, permitReadPredicate, page)
+        );
+    }
+
+    @Override
+    public Optional<EntityRevisionData> findRevision(@NonNull Application application,
+            @NonNull EntityRequest entityRequest, long revisionNumber,
+            @NonNull ThunkExpression<Boolean> permitReadPredicate) throws QueryEngineException {
+        return runInReadOnlyTransaction(() ->
+                delegate.findRevision(application, entityRequest, revisionNumber, permitReadPredicate)
+        );
+    }
+
+    @Override
+    public ItemCount countRevisions(@NonNull Application application, @NonNull EntityRequest entityRequest,
+            @NonNull ThunkExpression<Boolean> permitReadPredicate) throws QueryEngineException {
+        return runInReadOnlyTransaction(() ->
+                delegate.countRevisions(application, entityRequest, permitReadPredicate)
         );
     }
 

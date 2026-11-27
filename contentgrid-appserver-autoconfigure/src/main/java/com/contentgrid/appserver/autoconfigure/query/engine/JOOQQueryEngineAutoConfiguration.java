@@ -49,8 +49,8 @@ public class JOOQQueryEngineAutoConfiguration {
     }
 
     @Bean
-    EntityHistoryStore entityHistoryStore(DSLContextResolver dslContextResolver) {
-        return new EntityHistoryStore(dslContextResolver);
+    EntityHistoryStore entityHistoryStore(DSLContextResolver dslContextResolver, JOOQCountStrategy countStrategy) {
+        return new EntityHistoryStore(dslContextResolver, countStrategy);
     }
 
     @Bean

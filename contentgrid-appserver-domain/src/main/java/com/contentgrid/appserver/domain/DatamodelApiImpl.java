@@ -16,6 +16,7 @@ import com.contentgrid.appserver.domain.data.DataEntry;
 import com.contentgrid.appserver.domain.data.DataEntry.PlainDataEntry;
 import com.contentgrid.appserver.domain.data.EntityInstance;
 import com.contentgrid.appserver.domain.data.EntityLinkData;
+import com.contentgrid.appserver.domain.data.EntityRevision;
 import com.contentgrid.appserver.domain.data.InvalidPropertyDataException;
 import com.contentgrid.appserver.domain.data.RelationTarget;
 import com.contentgrid.appserver.domain.data.RequestInputData;
@@ -42,6 +43,7 @@ import com.contentgrid.appserver.domain.data.validation.TextSetValidator;
 import com.contentgrid.appserver.domain.data.validation.ValidationExceptionCollector;
 import com.contentgrid.appserver.domain.paging.PageBasedPagination;
 import com.contentgrid.appserver.domain.paging.ResultSlice;
+import com.contentgrid.appserver.domain.paging.RevisionSlice;
 import com.contentgrid.appserver.domain.paging.cursor.CursorCodec;
 import com.contentgrid.appserver.domain.paging.cursor.EncodedCursorPagination;
 import com.contentgrid.appserver.domain.paging.cursor.EncodedCursorSupport;
@@ -62,6 +64,7 @@ import com.contentgrid.appserver.query.engine.api.UpdateEventConsumer;
 import com.contentgrid.appserver.query.engine.api.data.AttributeData;
 import com.contentgrid.appserver.query.engine.api.data.EntityCreateData;
 import com.contentgrid.appserver.query.engine.api.data.EntityData;
+import com.contentgrid.appserver.query.engine.api.data.EntityRevisionData;
 import com.contentgrid.appserver.query.engine.api.data.OffsetData;
 import com.contentgrid.appserver.query.engine.api.data.SortData;
 import com.contentgrid.appserver.query.engine.api.data.SortData.FieldSort;
@@ -249,6 +252,55 @@ public class DatamodelApiImpl implements DatamodelApi {
         var outputMapper = createOutputDataMapper(application, entityRequest.getEntityName());
         return queryEngine.findById(application, entityRequest, authorizationContext.predicate())
                 .map(outputMapper::mapAttributes);
+    }
+
+    @Override
+    public RevisionSlice findRevisions(@NonNull Application application, @NonNull EntityRequest entityRequest,
+            @NonNull EncodedCursorPagination pagination, @NonNull AuthorizationContext authorizationContext) {
+        var entity = application.getRequiredEntityByName(entityRequest.getEntityName());
+        // A cursor is only valid for the history of the item it was created for
+        var params = Map.of("entityId", List.of(entityRequest.getEntityId().getValue().toString()));
+        var offsetData = convertPaginationToOffset(pagination, entity.getName(), params);
+
+        // Request one extra row, so we can see if it's present -> there is a next page
+        var page = new OffsetData(offsetData.getLimit() + 1, offsetData.getOffset());
+        var result = queryEngine.findRevisions(application, entityRequest, authorizationContext.predicate(), page);
+        var hasNext = result.getRevisions().size() > offsetData.getLimit();
+
+        PaginationControls controls = EncodedCursorSupport.makeControls(cursorCodec, pagination, entity.getName(),
+                params, hasNext);
+
+        // Count the revisions the caller may read, not the revisions that exist
+        var count = calculateCount(
+                () -> queryEngine.countRevisions(application, entityRequest, authorizationContext.predicate()),
+                offsetData, result.getRevisions().size(), hasNext);
+
+        var outputMapper = createOutputDataMapper(application, entityRequest.getEntityName());
+        var revisions = result.getRevisions()
+                .subList(0, Math.min(offsetData.getLimit(), result.getRevisions().size()))
+                .stream()
+                .map(revision -> mapRevision(outputMapper, revision))
+                .toList();
+
+        return new RevisionSlice(revisions, controls, count);
+    }
+
+    @Override
+    public Optional<EntityRevision> findRevision(@NonNull Application application, @NonNull EntityRequest entityRequest,
+            long revisionNumber, @NonNull AuthorizationContext authorizationContext) {
+        var outputMapper = createOutputDataMapper(application, entityRequest.getEntityName());
+        return queryEngine.findRevision(application, entityRequest, revisionNumber, authorizationContext.predicate())
+                .map(revision -> mapRevision(outputMapper, revision));
+    }
+
+    private static EntityRevision mapRevision(ResponseOutputDataMapper outputMapper,
+            EntityRevisionData revision) {
+        return new EntityRevision(
+                outputMapper.mapAttributes(revision.getEntity()),
+                revision.getRevisionNumber(),
+                revision.getLabel(),
+                revision.getCreatedAt()
+        );
     }
 
     @Override

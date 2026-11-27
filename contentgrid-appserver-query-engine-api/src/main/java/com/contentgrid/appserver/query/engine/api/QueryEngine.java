@@ -8,7 +8,9 @@ import com.contentgrid.appserver.domain.values.ItemCount;
 import com.contentgrid.appserver.domain.values.RelationRequest;
 import com.contentgrid.appserver.query.engine.api.data.EntityCreateData;
 import com.contentgrid.appserver.query.engine.api.data.EntityData;
+import com.contentgrid.appserver.query.engine.api.data.EntityRevisionData;
 import com.contentgrid.appserver.query.engine.api.data.QueryPageData;
+import com.contentgrid.appserver.query.engine.api.data.RevisionSliceData;
 import com.contentgrid.appserver.query.engine.api.data.SliceData;
 import com.contentgrid.appserver.query.engine.api.data.SortData;
 import com.contentgrid.appserver.query.engine.api.exception.QueryEngineException;
@@ -58,6 +60,51 @@ public interface QueryEngine {
     Optional<EntityData> findById(@NonNull Application application, @NonNull EntityRequest entityRequest,
             @NonNull ThunkExpression<Boolean> permitReadPredicate)
             throws QueryEngineException;
+
+    /**
+     * Finds the revisions of an entity that may be read by the caller, in descending revision number order.
+     * <p>
+     * A revision is only included when the permit-read predicate passes for both the current row and the historical
+     * state of that revision. Revisions are versioning-opt-in only: an entity without versioning has no revisions.
+     *
+     * @param application the application context
+     * @param entityRequest the identity of the entity to query
+     * @param permitReadPredicate predicate that has to pass for the current row and for a revision to be readable
+     * @param page pagination parameters for the query
+     * @return a page of readable revisions, newest first
+     * @throws QueryEngineException if an error occurs during the query operation
+     */
+    RevisionSliceData findRevisions(@NonNull Application application, @NonNull EntityRequest entityRequest,
+            @NonNull ThunkExpression<Boolean> permitReadPredicate, @NonNull QueryPageData page)
+            throws QueryEngineException;
+
+    /**
+     * Finds a single revision of an entity, when the caller may read both the current row and that revision.
+     * <p>
+     * A revision that does not exist, that is not readable, or that belongs to an entity without versioning, is not
+     * distinguished from any other revision that is not found.
+     *
+     * @param application the application context
+     * @param entityRequest the identity of the entity to query
+     * @param revisionNumber the number of the revision to query
+     * @param permitReadPredicate predicate that has to pass for the current row and for the revision to be readable
+     * @return an Optional containing the revision data if it is readable, empty otherwise
+     * @throws QueryEngineException if an error occurs during the query operation
+     */
+    Optional<EntityRevisionData> findRevision(@NonNull Application application, @NonNull EntityRequest entityRequest,
+            long revisionNumber, @NonNull ThunkExpression<Boolean> permitReadPredicate) throws QueryEngineException;
+
+    /**
+     * Counts the revisions of an entity that may be read by the caller.
+     *
+     * @param application the application context
+     * @param entityRequest the identity of the entity to query
+     * @param permitReadPredicate predicate that has to pass for the current row and for a revision to be readable
+     * @return the amount of readable revisions
+     * @throws QueryEngineException if an error occurs during the query operation
+     */
+    ItemCount countRevisions(@NonNull Application application, @NonNull EntityRequest entityRequest,
+            @NonNull ThunkExpression<Boolean> permitReadPredicate) throws QueryEngineException;
 
     /**
      * Creates an entity with the given data and relations.

@@ -6,10 +6,12 @@ import com.contentgrid.appserver.application.model.relations.Relation;
 import com.contentgrid.appserver.application.model.values.EntityName;
 import com.contentgrid.appserver.domain.authorization.AuthorizationContext;
 import com.contentgrid.appserver.domain.data.EntityInstance;
+import com.contentgrid.appserver.domain.data.EntityRevision;
 import com.contentgrid.appserver.domain.data.InvalidPropertyDataException;
 import com.contentgrid.appserver.domain.data.RelationTarget;
 import com.contentgrid.appserver.domain.data.RequestInputData;
 import com.contentgrid.appserver.domain.paging.ResultSlice;
+import com.contentgrid.appserver.domain.paging.RevisionSlice;
 import com.contentgrid.appserver.domain.paging.cursor.CursorCodec.CursorDecodeException;
 import com.contentgrid.appserver.domain.paging.cursor.EncodedCursorPagination;
 import com.contentgrid.appserver.domain.values.EntityId;
@@ -54,6 +56,35 @@ public interface DatamodelApi {
      * @return an Optional containing the entity data if found, empty otherwise
      */
     Optional<? extends EntityInstance> findById(@NonNull Application application, @NonNull EntityRequest entityRequest, @NonNull AuthorizationContext authorizationContext);
+
+    /**
+     * Finds the revisions of an entity that the caller may read, newest first.
+     * <p>
+     * A revision is only part of the result when the caller may read both the current item and the historical state of
+     * that revision. Revisions of an entity without versioning are never exposed.
+     *
+     * @param application the application context
+     * @param entityRequest the identity of the entity to query
+     * @param pagination pagination parameters for the query
+     * @param authorizationContext the authorization predicate and user information
+     * @return a slice of readable revisions, newest first
+     * @throws CursorDecodeException when the cursor of the pagination can not be decoded
+     */
+    RevisionSlice findRevisions(@NonNull Application application, @NonNull EntityRequest entityRequest,
+            @NonNull EncodedCursorPagination pagination, @NonNull AuthorizationContext authorizationContext)
+            throws CursorDecodeException;
+
+    /**
+     * Finds a single revision of an entity, when the caller may read both the current item and that revision.
+     *
+     * @param application the application context
+     * @param entityRequest the identity of the entity to query
+     * @param revisionNumber the number of the revision to query
+     * @param authorizationContext the authorization predicate and user information
+     * @return an Optional containing the revision if it is readable, empty otherwise
+     */
+    Optional<EntityRevision> findRevision(@NonNull Application application, @NonNull EntityRequest entityRequest,
+            long revisionNumber, @NonNull AuthorizationContext authorizationContext);
 
     /**
      * Creates an entity with the given data and relations.

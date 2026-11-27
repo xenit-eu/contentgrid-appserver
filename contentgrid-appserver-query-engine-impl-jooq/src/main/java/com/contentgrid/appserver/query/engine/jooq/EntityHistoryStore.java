@@ -16,15 +16,26 @@ import com.contentgrid.appserver.application.model.exceptions.InvalidArgumentMod
 import com.contentgrid.appserver.application.model.values.ColumnName;
 import com.contentgrid.appserver.application.model.values.TableName;
 import com.contentgrid.appserver.domain.values.EntityId;
+import com.contentgrid.appserver.domain.values.ItemCount;
 import com.contentgrid.appserver.query.engine.api.data.AttributeData;
 import com.contentgrid.appserver.query.engine.api.data.CompositeAttributeData;
 import com.contentgrid.appserver.query.engine.api.data.EntityData;
+import com.contentgrid.appserver.query.engine.api.data.EntityRevisionData;
+import com.contentgrid.appserver.query.engine.api.data.OffsetData;
+import com.contentgrid.appserver.query.engine.api.data.QueryPageData;
+import com.contentgrid.appserver.query.engine.api.data.RevisionSliceData;
 import com.contentgrid.appserver.query.engine.api.exception.EntityHistoryUnavailableException;
+import com.contentgrid.appserver.query.engine.jooq.count.JOOQCountStrategy;
 import com.contentgrid.appserver.query.engine.jooq.resolver.DSLContextResolver;
+import com.contentgrid.appserver.query.engine.jooq.thunk.JOOQThunkExpressionResolver;
+import com.contentgrid.appserver.query.engine.jooq.thunk.JOOQThunkExpressionResolver.JOOQContext;
+import com.contentgrid.thunx.predicates.model.ThunkExpression;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Stream;
@@ -33,6 +44,8 @@ import lombok.RequiredArgsConstructor;
 import org.jooq.DSLContext;
 import org.jooq.DataType;
 import org.jooq.Field;
+import org.jooq.Record;
+import org.jooq.SelectConditionStep;
 import org.jooq.Table;
 import org.jooq.exception.DataAccessException;
 import org.jooq.impl.DSL;
@@ -74,8 +87,16 @@ public class EntityHistoryStore {
     // A foreign key creates no index, and constraint names only have to be unique inside their own table
     private static final String ENTITY_ID_FOREIGN_KEY_CONSTRAINT = "entity_id_fkey";
 
+    private static final TableName CURRENT_ITEM_ALIAS = TableName.of("current_item");
+    private static final TableName HISTORY_ITEM_ALIAS = TableName.of("history_item");
+
+    private static final JOOQThunkExpressionResolver RESOLVER = new JOOQThunkExpressionResolver();
+
     @NonNull
     private final DSLContextResolver resolver;
+
+    @NonNull
+    private final JOOQCountStrategy countStrategy;
 
     /**
      * The layout of the history table of one versioned entity.
@@ -154,6 +175,119 @@ public class EntityHistoryStore {
      */
     void validateHistoryLayout(@NonNull Entity entity) {
         historyTable(entity);
+    }
+
+    /**
+     * Reads a page of the revisions of one entity, in descending revision number order.
+     * <p>
+     * A revision is only returned when the predicate passes for the current row and for the historical state of that
+     * revision. Both checks are part of the query, so hidden revisions are filtered before paging and counting, and a
+     * historical content reference is never resolved before it is authorized.
+     */
+    RevisionSliceData findRevisions(@NonNull Application application, @NonNull Entity entity,
+            @NonNull EntityId entityId, @NonNull ThunkExpression<Boolean> permitReadPredicate,
+            @NonNull QueryPageData page) {
+        var history = historyTable(entity);
+        var offsetData = switch (page) {
+            case OffsetData offset -> offset;
+        };
+        var revisions = visibleRevisions(application, entity, entityId, permitReadPredicate, history)
+                .orderBy(qualified(history.revisionNumber()).desc())
+                .offset(offsetData.getOffset())
+                .limit(offsetData.getLimit())
+                .fetch()
+                .intoMaps()
+                .stream()
+                .map(row -> mapRevision(entity, row))
+                .toList();
+        return RevisionSliceData.builder()
+                .revisions(revisions)
+                .build();
+    }
+
+    /**
+     * Reads a single revision of one entity, when the predicate passes for both the current row and the historical
+     * state of that revision.
+     *
+     * @return the revision, or empty when it does not exist or is not readable
+     */
+    Optional<EntityRevisionData> findRevision(@NonNull Application application, @NonNull Entity entity,
+            @NonNull EntityId entityId, long revisionNumber,
+            @NonNull ThunkExpression<Boolean> permitReadPredicate) {
+        var history = historyTable(entity);
+        return visibleRevisions(application, entity, entityId, permitReadPredicate, history)
+                .and(qualified(history.revisionNumber()).eq(revisionNumber))
+                .fetchOptional()
+                .map(Record::intoMap)
+                .map(row -> mapRevision(entity, row));
+    }
+
+    /**
+     * Counts the revisions of one entity that pass both read checks.
+     */
+    ItemCount countRevisions(@NonNull Application application, @NonNull Entity entity, @NonNull EntityId entityId,
+            @NonNull ThunkExpression<Boolean> permitReadPredicate) {
+        var history = historyTable(entity);
+        return countStrategy.count(resolver.resolve(application),
+                visibleRevisions(application, entity, entityId, permitReadPredicate, history));
+    }
+
+    /**
+     * Joins the history of an entity with its current row, requiring read access to both.
+     */
+    private SelectConditionStep<Record> visibleRevisions(@NonNull Application application, @NonNull Entity entity,
+            @NonNull EntityId entityId, @NonNull ThunkExpression<Boolean> permitReadPredicate,
+            @NonNull HistoryTable history) {
+        var historyTable = JOOQUtils.resolveTable(TableName.of(history.table().getName()), HISTORY_ITEM_ALIAS);
+        var currentTable = JOOQUtils.resolveTable(entity, CURRENT_ITEM_ALIAS);
+        var revisionEntityId = qualified(history.entityId());
+
+        // The versioning opt-in is rejected for relation endpoints, so a read predicate cannot traverse relations,
+        // and binding it to a separate alias for each side cannot generate colliding join aliases.
+        var currentReadCheck = RESOLVER.resolveExpression(permitReadPredicate,
+                new JOOQContext(application, entity, CURRENT_ITEM_ALIAS));
+        var historicalReadCheck = RESOLVER.resolveExpression(permitReadPredicate,
+                new JOOQContext(application, entity, HISTORY_ITEM_ALIAS));
+
+        return resolver.resolve(application)
+                .select(revisionFields(entity, history))
+                .from(historyTable)
+                .join(currentTable).on(JOOQUtils.resolvePrimaryKey(CURRENT_ITEM_ALIAS, entity).eq(revisionEntityId))
+                .where(revisionEntityId.eq(entityId.getValue()))
+                .and(currentReadCheck)
+                .and(historicalReadCheck);
+    }
+
+    /**
+     * The typed projection of a revision, qualified with the alias of the history table.
+     * <p>
+     * The history table has no column for the entity id and no ETag column: the entity id is read from the
+     * {@code entity_id} column, and a revision has no version. There is no fallback to current columns.
+     */
+    private static Field<?>[] revisionFields(@NonNull Entity entity, @NonNull HistoryTable history) {
+        var primaryKeyName = entity.getPrimaryKey().getColumn().getValue();
+        return Stream.concat(
+                Stream.<Field<?>>of(
+                        qualified(history.revisionNumber()),
+                        qualified(history.label()),
+                        qualified(history.createdAt()),
+                        qualified(history.entityId()).as(primaryKeyName)
+                ),
+                history.snapshotFields().stream().map(EntityHistoryStore::qualified)
+        ).toArray(Field[]::new);
+    }
+
+    private static EntityRevisionData mapRevision(@NonNull Entity entity, @NonNull Map<String, Object> row) {
+        return new EntityRevisionData(
+                EntityDataMapper.from(entity, row),
+                ((Number) row.get(REVISION_NUMBER_COLUMN.getValue())).longValue(),
+                (String) row.get(LABEL_COLUMN.getValue()),
+                (Instant) row.get(CREATED_AT_COLUMN.getValue())
+        );
+    }
+
+    private static <T> Field<T> qualified(@NonNull Field<T> field) {
+        return DSL.field(DSL.name(HISTORY_ITEM_ALIAS.getValue(), field.getName()), field.getDataType());
     }
 
     void createHistoryTable(@NonNull Application application, @NonNull Entity entity) {

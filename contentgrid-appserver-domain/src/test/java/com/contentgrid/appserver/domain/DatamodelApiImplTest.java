@@ -54,6 +54,7 @@ import com.contentgrid.appserver.domain.data.DataEntry.RelationDataEntry;
 import com.contentgrid.appserver.domain.data.DataEntry.StringDataEntry;
 import com.contentgrid.appserver.domain.data.EntityInstance;
 import com.contentgrid.appserver.domain.data.EntityLinkData;
+import com.contentgrid.appserver.domain.data.EntityRevision;
 import com.contentgrid.appserver.domain.data.InvalidDataFormatException;
 import com.contentgrid.appserver.domain.data.InvalidDataTypeException;
 import com.contentgrid.appserver.domain.data.InvalidPropertyDataException;
@@ -64,6 +65,7 @@ import com.contentgrid.appserver.domain.data.validation.DuplicateElementInvalidD
 import com.contentgrid.appserver.domain.data.validation.RequiredConstraintViolationInvalidDataException;
 import com.contentgrid.appserver.domain.values.ItemCount;
 import com.contentgrid.appserver.domain.paging.PageBasedPagination;
+import com.contentgrid.appserver.domain.paging.RevisionSlice;
 import com.contentgrid.appserver.domain.paging.cursor.CursorCodec;
 import com.contentgrid.appserver.domain.paging.cursor.CursorCodec.CursorContext;
 import com.contentgrid.appserver.domain.paging.cursor.EncodedCursorPagination;
@@ -79,8 +81,10 @@ import com.contentgrid.appserver.query.engine.api.data.AttributeData;
 import com.contentgrid.appserver.query.engine.api.data.CompositeAttributeData;
 import com.contentgrid.appserver.query.engine.api.data.EntityCreateData;
 import com.contentgrid.appserver.query.engine.api.data.EntityData;
+import com.contentgrid.appserver.query.engine.api.data.EntityRevisionData;
 import com.contentgrid.appserver.query.engine.api.data.OffsetData;
 import com.contentgrid.appserver.query.engine.api.data.QueryPageData;
+import com.contentgrid.appserver.query.engine.api.data.RevisionSliceData;
 import com.contentgrid.appserver.query.engine.api.data.SimpleAttributeData;
 import com.contentgrid.appserver.query.engine.api.data.SliceData;
 import com.contentgrid.appserver.query.engine.api.data.SortData;
@@ -1931,6 +1935,121 @@ class DatamodelApiImplTest {
             var hex = Integer.toHexString(i);
             var val = "00000000-0000-0000-0000-0000" + "0".repeat(8 - hex.length()) + hex;
             return EntityId.of(UUID.fromString(val));
+        }
+    }
+
+    @Nested
+    class FindEntityRevisions {
+
+        private static final EntityId INVOICE_ID = EntityId.of(
+                UUID.fromString("00000000-0000-0000-0000-000000000001"));
+
+        private static final EntityRequest INVOICE_REQUEST = EntityRequest.forEntity(INVOICE.getName(), INVOICE_ID);
+
+        private static final Instant REVISION_TIME = Instant.parse("2025-11-27T10:15:30Z");
+
+        @Test
+        void findRevisionsMapsRevisionMetadataOfTheLastPage() {
+            ArgumentCaptor<QueryPageData> pageArg = ArgumentCaptor.forClass(QueryPageData.class);
+            Mockito.when(queryEngine.findRevisions(any(), any(), any(), pageArg.capture()))
+                    .thenReturn(RevisionSliceData.builder()
+                            .revision(fakeRevision(3, "Metadata updated"))
+                            .revision(fakeRevision(1, "Created"))
+                            .build());
+
+            var slice = findRevisions(20, null);
+
+            assertThat(slice.getContent())
+                    .extracting(EntityRevision::getRevisionNumber)
+                    .containsExactly(3L, 1L);
+            assertThat(slice.getContent())
+                    .extracting(EntityRevision::getLabel)
+                    .containsExactly("Metadata updated", "Created");
+            assertThat(slice.getContent())
+                    .extracting(EntityRevision::getCreatedAt)
+                    .containsExactly(REVISION_TIME.plusSeconds(3), REVISION_TIME.plusSeconds(1));
+            // The metadata of the revision is mapped, not the current item
+            assertThat(numberOf(slice.getContent().getFirst())).isEqualTo("invoice_3");
+            // One extra row was requested to detect a next page
+            assertThat(((OffsetData) pageArg.getValue()).getLimit()).isEqualTo(21);
+            assertThat(((OffsetData) pageArg.getValue()).getOffset()).isZero();
+            // The last page is counted exactly without querying the engine for a count
+            assertThat(slice.getTotalItemCount()).isEqualTo(ItemCount.exact(2));
+            Mockito.verify(queryEngine, Mockito.never()).countRevisions(any(), any(), any());
+            assertThat(slice.next()).isEmpty();
+        }
+
+        @Test
+        void findRevisionsCountsOnlyRevisionsTheEngineExposes() {
+            Mockito.when(queryEngine.findRevisions(any(), any(), any(), any()))
+                    .thenReturn(RevisionSliceData.builder()
+                            .revision(fakeRevision(3, "Metadata updated"))
+                            .revision(fakeRevision(1, "Created"))
+                            .build());
+            Mockito.doReturn(ItemCount.exact(2)).when(queryEngine).countRevisions(any(), any(), any());
+
+            var slice = findRevisions(1, null);
+
+            // A hidden revision on the next page may not be exposed through the count or the links
+            assertThat(slice.getContent())
+                    .extracting(EntityRevision::getRevisionNumber)
+                    .containsExactly(3L);
+            assertThat(slice.getTotalItemCount()).isEqualTo(ItemCount.exact(2));
+            assertThat(slice.next()).isPresent();
+            assertThat(slice.previous()).isEmpty();
+        }
+
+        @Test
+        void findRevisionReturnsTheRevisionOfTheEngine() {
+            Mockito.when(queryEngine.findRevision(any(), any(), Mockito.eq(1L), any()))
+                    .thenReturn(Optional.of(fakeRevision(1, "Created")));
+
+            var revision = datamodelApi.findRevision(APPLICATION, INVOICE_REQUEST, 1L, AuthorizationContext.allowAll());
+
+            assertThat(revision).hasValueSatisfying(found -> {
+                assertThat(found.getRevisionNumber()).isEqualTo(1L);
+                assertThat(found.getLabel()).isEqualTo("Created");
+                assertThat(found.getCreatedAt()).isEqualTo(REVISION_TIME.plusSeconds(1));
+                assertThat(numberOf(found)).isEqualTo("invoice_1");
+            });
+        }
+
+        @Test
+        void findRevisionIsEmptyWhenTheEngineHidesTheRevision() {
+            Mockito.when(queryEngine.findRevision(any(), any(), Mockito.eq(2L), any()))
+                    .thenReturn(Optional.empty());
+
+            assertThat(datamodelApi.findRevision(APPLICATION, INVOICE_REQUEST, 2L, AuthorizationContext.allowAll()))
+                    .isEmpty();
+        }
+
+        private RevisionSlice findRevisions(int size, String cursor) {
+            return datamodelApi.findRevisions(APPLICATION, INVOICE_REQUEST,
+                    new EncodedCursorPagination(cursor, size, SortData.unsorted()), AuthorizationContext.allowAll());
+        }
+
+        private String numberOf(EntityRevision revision) {
+            return numberOf(revision.getEntity());
+        }
+
+        private String numberOf(EntityInstance entity) {
+            return ((StringDataEntry) entity.getData().get(INVOICE_NUMBER.getName().getValue())).getValue();
+        }
+
+        private static EntityRevisionData fakeRevision(int number, String label) {
+            return new EntityRevisionData(
+                    EntityData.builder()
+                            .name(INVOICE.getName())
+                            .id(INVOICE_ID)
+                            .attribute(SimpleAttributeData.<String>builder()
+                                    .name(INVOICE_NUMBER.getName())
+                                    .value("invoice_" + number)
+                                    .build())
+                            .build(),
+                    number,
+                    label,
+                    REVISION_TIME.plusSeconds(number)
+            );
         }
     }
 

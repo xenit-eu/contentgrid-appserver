@@ -6,6 +6,7 @@ import com.contentgrid.appserver.query.engine.jooq.EntityHistoryStore;
 import com.contentgrid.appserver.query.engine.jooq.JOOQQueryEngine;
 import com.contentgrid.appserver.query.engine.jooq.JOOQTableCreator;
 import com.contentgrid.appserver.query.engine.jooq.TransactionalQueryEngine;
+import com.contentgrid.appserver.query.engine.jooq.count.JOOQCountStrategy;
 import com.contentgrid.appserver.query.engine.jooq.count.JOOQTimedCountStrategy;
 import com.contentgrid.appserver.query.engine.jooq.resolver.AutowiredDSLContextResolver;
 import com.contentgrid.appserver.query.engine.jooq.resolver.DSLContextResolver;
@@ -37,8 +38,14 @@ public class TestApplication {
     }
 
     @Bean
-    public EntityHistoryStore entityHistoryStore(DSLContextResolver dslContextResolver) {
-        return new EntityHistoryStore(dslContextResolver);
+    public JOOQCountStrategy jooqCountStrategy() {
+        return new JOOQTimedCountStrategy(Duration.ofMillis(500));
+    }
+
+    @Bean
+    public EntityHistoryStore entityHistoryStore(DSLContextResolver dslContextResolver,
+            JOOQCountStrategy countStrategy) {
+        return new EntityHistoryStore(dslContextResolver, countStrategy);
     }
 
     @Bean
@@ -47,8 +54,9 @@ public class TestApplication {
     }
 
     @Bean
-    public JOOQQueryEngine jooqQueryEngine(DSLContextResolver dslContextResolver, EntityHistoryStore entityHistoryStore) {
-        return new JOOQQueryEngine(dslContextResolver, new JOOQTimedCountStrategy(Duration.ofMillis(500)), entityHistoryStore);
+    public JOOQQueryEngine jooqQueryEngine(DSLContextResolver dslContextResolver, JOOQCountStrategy countStrategy,
+            EntityHistoryStore entityHistoryStore) {
+        return new JOOQQueryEngine(dslContextResolver, countStrategy, entityHistoryStore);
     }
 
     @Bean
