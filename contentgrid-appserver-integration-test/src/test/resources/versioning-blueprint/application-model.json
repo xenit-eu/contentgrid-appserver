@@ -1,0 +1,74 @@
+{
+  "$schema": "https://contentgrid.cloud/schemas/application-schema.json",
+  "applicationName": "versioning",
+  "version": "1.0.0",
+  "entities": [
+    {
+      "name": "company_invoice",
+      "title": "Invoice",
+      "collectionTitle": "Invoices",
+      "description": "Invoice that belongs to one company",
+      "table": "company_invoice",
+      "pathSegment": "company-invoices",
+      "linkName": "company-invoice",
+      "versioningEnabled": true,
+      "primaryKey": {
+        "type": "simple",
+        "name": "id",
+        "dataType": "uuid",
+        "columnName": "id",
+        "flags": [
+          "readOnly"
+        ]
+      },
+      "attributes": [
+        {
+          "type": "simple",
+          "name": "_version",
+          "dataType": "long",
+          "columnName": "_version",
+          "flags": [
+            "eTag"
+          ]
+        },
+        {
+          "type": "simple",
+          "name": "number",
+          "dataType": "text",
+          "columnName": "number",
+          "constraints": [
+            {
+              "type": "required"
+            }
+          ],
+          "title": "Invoice number"
+        },
+        {
+          "type": "simple",
+          "name": "billing_month",
+          "dataType": "text",
+          "columnName": "billing_month",
+          "title": "Billing month"
+        },
+        {
+          "type": "simple",
+          "name": "company",
+          "dataType": "text",
+          "columnName": "company",
+          "title": "Company"
+        },
+        {
+          "type": "content",
+          "name": "document",
+          "pathSegment": "document",
+          "linkName": "document",
+          "idColumn": "document__id",
+          "fileNameColumn": "document__filename",
+          "mimeTypeColumn": "document__mimetype",
+          "lengthColumn": "document__length",
+          "title": "Document"
+        }
+      ]
+    }
+  ]
+}

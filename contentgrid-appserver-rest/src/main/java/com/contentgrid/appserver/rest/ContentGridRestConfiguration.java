@@ -3,6 +3,7 @@ package com.contentgrid.appserver.rest;
 import com.contentgrid.appserver.application.model.i18n.UserLocales;
 import com.contentgrid.appserver.domain.LinkUriProviderFactory;
 import com.contentgrid.appserver.domain.data.EntityInstance;
+import com.contentgrid.appserver.domain.data.EntityRevision;
 import com.contentgrid.appserver.domain.values.EntityId;
 import com.contentgrid.appserver.registry.DefaultApplicationNameExtractor;
 import com.contentgrid.appserver.rest.automations.ContentGridAutomationsConfiguration;
@@ -16,9 +17,11 @@ import com.contentgrid.appserver.rest.data.conversion.StringDataEntryToLocalDate
 import com.contentgrid.appserver.rest.data.conversion.StringDataEntryToLongDataEntryConverter;
 import com.contentgrid.appserver.rest.entity.ContentRestController;
 import com.contentgrid.appserver.rest.entity.EntityRestController;
+import com.contentgrid.appserver.rest.entity.EntityVersionRestController;
 import com.contentgrid.appserver.rest.entity.XToManyRelationRestController;
 import com.contentgrid.appserver.rest.entity.XToOneRelationRestController;
 import com.contentgrid.appserver.rest.entity.assembler.EntityDataRepresentationModelAssembler;
+import com.contentgrid.appserver.rest.entity.assembler.EntityVersionRepresentationModelAssembler;
 import com.contentgrid.appserver.rest.filter.SingleRangeRequestServletFilter;
 import com.contentgrid.appserver.rest.hal.forms.HalFormsMediaTypeConfiguration;
 import com.contentgrid.appserver.rest.hal.links.ContentGridLinksConfiguration;
@@ -62,6 +65,8 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
         DefaultApplicationNameExtractor.class,
         EntityDataRepresentationModelAssembler.class,
         EntityRestController.class,
+        EntityVersionRepresentationModelAssembler.class,
+        EntityVersionRestController.class,
         ProfileEntityRepresentationModelAssembler.class,
         ProfileRestController.class,
         RequestInputDataJacksonModule.class,
@@ -116,6 +121,12 @@ public class ContentGridRestConfiguration {
 
     @Bean
     SlicedResourcesAssembler<EntityInstance> slicedResourcesAssembler(PaginationHandlerMethodArgumentResolver resolver) {
+        return new SlicedResourcesAssembler<>(resolver);
+    }
+
+    @Bean
+    SlicedResourcesAssembler<EntityRevision> revisionSlicedResourcesAssembler(
+            PaginationHandlerMethodArgumentResolver resolver) {
         return new SlicedResourcesAssembler<>(resolver);
     }
 

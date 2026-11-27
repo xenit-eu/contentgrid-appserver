@@ -20,4 +20,25 @@ public class ContentGridLinkRelations {
     public static final LinkRelation RELATION = RenderAsLinkRelation.array(HalLinkRelation.curied(CURIE, "relation"));
     public static final LinkRelation CONTENT = RenderAsLinkRelation.array(HalLinkRelation.curied(CURIE, "content"));
 
+    /**
+     * The history collection of a versioned entity, advertised on its current item
+     */
+    public static final LinkRelation VERSION_HISTORY = HalLinkRelation.curied(CURIE, "version-history");
+
+    /**
+     * The revision of a versioned entity that matches its current state, advertised on the current item and on the
+     * history collection
+     */
+    public static final LinkRelation CURRENT_VERSION = HalLinkRelation.curied(CURIE, "current-version");
+
+    /**
+     * The current item of an entity, advertised on a historical revision
+     */
+    public static final LinkRelation CURRENT_ITEM = HalLinkRelation.curied(CURIE, "current-item");
+
+    /**
+     * The link relation of one revision inside the history collection {@code _embedded}
+     */
+    public static final LinkRelation VERSION = HalLinkRelation.curied(CURIE, "version");
+
 }

@@ -9,10 +9,12 @@ import com.contentgrid.appserver.domain.DatamodelApi;
 import com.contentgrid.appserver.domain.authorization.AuthorizationContext;
 import com.contentgrid.appserver.domain.data.InvalidPropertyDataException;
 import com.contentgrid.appserver.domain.data.RequestInputData;
+import com.contentgrid.appserver.domain.data.EntityRevision;
 import com.contentgrid.appserver.domain.paging.cursor.EncodedCursorPagination;
 import com.contentgrid.appserver.domain.values.EntityId;
 import com.contentgrid.appserver.domain.values.EntityRequest;
 import com.contentgrid.appserver.domain.values.version.VersionConstraint;
+import com.contentgrid.appserver.query.engine.api.data.SortData;
 import com.contentgrid.appserver.query.engine.api.exception.EntityIdNotFoundException;
 import com.contentgrid.appserver.rest.EncodedCursorPaginationHandlerMethodArgumentResolver;
 import com.contentgrid.appserver.rest.VersionValidator;
@@ -106,10 +108,11 @@ public class EntityRestController {
             LinkFactoryProvider linkFactoryProvider
     ) {
         var entity = getEntityOrThrow(application, entityName);
+        var request = EntityRequest.forEntity(entity.getName(), id);
 
         var result = datamodelApi.findById(
                         application,
-                        EntityRequest.forEntity(entity.getName(), id),
+                        request,
                         authorizationContext
                 )
                 .orElseThrow(() -> new EntityIdNotFoundException(entity.getName(), id));
@@ -120,7 +123,29 @@ public class EntityRestController {
 
         return ResponseEntity.ok()
                 .eTag(versionValidator.calculateETag(result.getIdentity().getVersion()))
-                .body(assembler.withContext(application, entity.getName(), userLocales, linkFactoryProvider).toModel(result));
+                .body(assembler.withContext(application, entity.getName(), userLocales, linkFactoryProvider,
+                                findCurrentRevisionNumber(application, entity, request, authorizationContext))
+                        .toModel(result));
+    }
+
+    /**
+     * Resolves the revision that matches the current state of a versioned entity. That is the newest revision the
+     * caller may read: the current state is readable whenever the current item is readable.
+     *
+     * @return the current revision number, or {@code null} when the entity has no versioning or no readable revision
+     */
+    private Long findCurrentRevisionNumber(Application application, Entity entity, EntityRequest request,
+            AuthorizationContext authorizationContext) {
+        if (!entity.isVersioningEnabled()) {
+            return null;
+        }
+        return datamodelApi.findRevisions(application, request, new EncodedCursorPagination(null, 1, SortData.unsorted()),
+                        authorizationContext)
+                .getContent()
+                .stream()
+                .map(EntityRevision::getRevisionNumber)
+                .findFirst()
+                .orElse(null);
     }
 
     @PostMapping("/{entityName}")

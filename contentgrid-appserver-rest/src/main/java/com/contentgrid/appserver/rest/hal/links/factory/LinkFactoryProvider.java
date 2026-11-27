@@ -13,6 +13,7 @@ import com.contentgrid.appserver.domain.values.EntityId;
 import com.contentgrid.appserver.domain.values.EntityIdentity;
 import com.contentgrid.appserver.domain.values.RelationIdentity;
 import com.contentgrid.appserver.rest.entity.EntityRestController;
+import com.contentgrid.appserver.rest.entity.EntityVersionRestController;
 import com.contentgrid.appserver.rest.profile.ProfileRestController;
 import com.contentgrid.appserver.rest.metadata.RootRestController;
 import com.contentgrid.appserver.rest.entity.ContentRestController;
@@ -239,6 +240,77 @@ public class LinkFactoryProvider {
                         attribute.getPathSegment(),
                         null,
                         null,
+                        null
+                ))
+                .withName(attributeName.getValue())
+                .withTitle(attribute.getTranslations(userLocales).getName());
+    }
+
+    /**
+     * Generate a link to the version history collection of an entity
+     * @param identity The identity of the entity to link to
+     * @return A link to the version history of the entity
+     */
+    public LinkFactory toVersionHistory(@NonNull EntityIdentity identity) {
+        var entity = application.getRequiredEntityByName(identity.getEntityName());
+        return linkTo(methodOn(EntityVersionRestController.class)
+                .listVersions(
+                        application,
+                        entity.getPathSegment(),
+                        identity.getEntityId(),
+                        null,
+                        null,
+                        userLocales,
+                        this
+                ))
+                .withTitle(entity.getTranslations(userLocales).getPluralName());
+    }
+
+    /**
+     * Generate a link to one historical revision of an entity
+     * @param identity The identity of the entity to link to
+     * @param revisionNumber The revision number to link to
+     * @return A link to the historical item of that revision
+     */
+    public LinkFactory toVersion(@NonNull EntityIdentity identity, long revisionNumber) {
+        var entity = application.getRequiredEntityByName(identity.getEntityName());
+        return linkTo(methodOn(EntityVersionRestController.class)
+                .getVersion(
+                        application,
+                        entity.getPathSegment(),
+                        identity.getEntityId(),
+                        revisionNumber,
+                        null,
+                        userLocales,
+                        this
+                ))
+                .withTitle(entity.getTranslations(userLocales).getSingularName())
+                .withProfile(toProfile(entity.getName()).toUri().toString());
+    }
+
+    /**
+     * Generate a link to a file of one historical revision of an entity
+     * @param identity The identity of the entity to link to
+     * @param revisionNumber The revision number that holds the file
+     * @param attributeName The name of the content attribute
+     * @return A link to the content of that revision
+     */
+    public LinkFactory toVersionContent(@NonNull EntityIdentity identity, long revisionNumber,
+            @NonNull AttributeName attributeName) {
+        var entity = application.getRequiredEntityByName(identity.getEntityName());
+        var attribute = entity.getAttributeByName(attributeName)
+                .filter(ContentAttribute.class::isInstance)
+                .map(ContentAttribute.class::cast)
+                .orElseThrow(() -> new AttributeNotFoundException("Entity '%s' does not have content attribute '%s'".formatted(entity.getName(), attributeName)));
+
+        return linkTo(methodOn(EntityVersionRestController.class)
+                .getVersionContent(
+                        null,
+                        application,
+                        entity.getPathSegment(),
+                        identity.getEntityId(),
+                        revisionNumber,
+                        attribute.getPathSegment(),
                         null
                 ))
                 .withName(attributeName.getValue())

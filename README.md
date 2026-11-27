@@ -144,6 +144,87 @@ These properties identify the running deployment and are used by both the actuat
 | `contentgrid.events.rabbitmq.routing-key` | RabbitMQ routing key used when publishing change events. | `contentgrid.events` | No |
 | `contentgrid.events.rabbitmq.enabled` | Whether RabbitMQ is enabled. | `true` | No |
 
+## Version history API
+
+An entity with `"versioningEnabled": true` advertises its read-only history through HAL links. Clients follow those
+links; the version URLs are not constructed by the client. Unversioned entities keep their current API and advertise
+no history.
+
+### Current item
+
+| Link relation | Present on | Description |
+|---|---|---|
+| `cg:version-history` | Current item of a versioned entity | The paginated history collection |
+| `cg:current-version` | Current item and every page of the history collection | The revision that matches the current state |
+
+`cg:current-version` may be absent when the caller may not read any revision of the item.
+
+### History collection
+
+`GET /.contentgrid/versions/{entityPathSegment}/{id}` returns a normal HAL page. The revisions are embedded under
+`cg:version`, newest first, and are filtered to the revisions the caller may read before paging and counting:
+
+```json
+{
+  "_links": {
+    "self": { "href": ".../.contentgrid/versions/company-invoices/{id}" },
+    "next": { "href": "...?_cursor=..." },
+    "cg:current-version": { "href": ".../.contentgrid/versions/company-invoices/{id}/3" }
+  },
+  "_embedded": {
+    "cg:version": [
+      {
+        "revisionNumber": 3,
+        "label": "Metadata updated",
+        "createdAt": "2025-11-27T16:20:00Z",
+        "_links": { "self": { "href": ".../.contentgrid/versions/company-invoices/{id}/3" } }
+      }
+    ]
+  },
+  "page": { "total_items_exact": 3 }
+}
+```
+
+`label` and `createdAt` are server-generated. An unknown item, or one without readable revisions, has an empty
+`cg:version` array. An entity without versioning returns `404`.
+
+### Historical item
+
+`GET /.contentgrid/versions/{entityPathSegment}/{id}/{revisionNumber}` returns the entity representation of that
+snapshot. Its attributes belong to the revision, the server-generated metadata is grouped under `revision`, and the
+usual links are resolved against the snapshot:
+
+```json
+{
+  "id": "...",
+  "billing_month": "2025-11",
+  "revision": { "revisionNumber": 1, "label": "Created", "createdAt": "2025-11-27T16:10:00Z" },
+  "_links": {
+    "self": { "href": ".../.contentgrid/versions/company-invoices/{id}/1" },
+    "cg:current-item": { "href": ".../company-invoices/{id}" },
+    "profile": { "href": ".../profile/company-invoices" },
+    "cg:content": [ { "name": "document", "href": ".../.contentgrid/versions/company-invoices/{id}/1/content/document" } ]
+  }
+}
+```
+
+There are no write templates, relation links or other mutation affordances. A content attribute that was absent from
+the snapshot has no `cg:content` link, and its content URL returns `404`; it never falls back to the current file.
+
+### Historical content
+
+`GET` and `HEAD` on `/.contentgrid/versions/{entityPathSegment}/{id}/{revisionNumber}/content/{contentPathSegment}`
+serve the bytes that belong to that revision with the same `Content-Type`, `Content-Disposition` filename and byte-range
+behaviour as the current content endpoint. A historical file has no `ETag`; the current item keeps its existing
+`ETag` and `If-Match` semantics.
+
+### Authorization
+
+Every history request requires read access to both the current item and the specific historical snapshot, evaluated
+with the entity's normal read policy against the snapshot metadata. A revision that fails either check is omitted from
+the collection and its counts, and its item and content URLs return `404`, so a denied revision does not reveal that it
+exists. All version URLs are read-only: `PUT`, `POST`, `PATCH` and `DELETE` return `405 Method Not Allowed`.
+
 ## Development
 
 ### Building the Project
