@@ -71,8 +71,7 @@ public class EntityHistoryStore {
     static final String FILE_REPLACED_LABEL = "File replaced";
     static final String DOCUMENT_UPDATED_LABEL = "Document updated";
 
-    // Constraint names only have to be unique inside their own table, so short fixed names cannot collide
-    private static final String PRIMARY_KEY_CONSTRAINT = "history_pkey";
+    // A foreign key creates no index, and constraint names only have to be unique inside their own table
     private static final String ENTITY_ID_FOREIGN_KEY_CONSTRAINT = "entity_id_fkey";
 
     @NonNull
@@ -169,8 +168,10 @@ public class EntityHistoryStore {
             // A snapshot copies whatever the current row holds, including absent optional values
             step = step.column(field, field.getDataType().nullable(true));
         }
-        step.constraint(DSL.constraint(DSL.name(PRIMARY_KEY_CONSTRAINT))
-                        .primaryKey(history.entityId(), history.revisionNumber()))
+        // The primary key stays unnamed: PostgreSQL backs it with an index, and index names must be unique per schema,
+        // so a fixed constraint name would collide as soon as a second entity is versioned. The generated name is
+        // derived from the history table name and de-duplicated by PostgreSQL.
+        step.primaryKey(history.entityId(), history.revisionNumber())
                 .constraint(DSL.constraint(DSL.name(ENTITY_ID_FOREIGN_KEY_CONSTRAINT))
                         .foreignKey(history.entityId())
                         .references(JOOQUtils.resolveTable(entity), JOOQUtils.resolvePrimaryKey(entity))

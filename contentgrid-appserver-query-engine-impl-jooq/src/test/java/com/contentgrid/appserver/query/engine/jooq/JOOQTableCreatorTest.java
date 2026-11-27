@@ -214,6 +214,16 @@ class JOOQTableCreatorTest {
             .itemType(Type.TEXT)
             .build();
 
+    private static final Entity VERSIONED_BILL = Entity.builder()
+            .name(EntityName.of("personal_bill"))
+            .table(TableName.of("personal_bill"))
+            .pathSegment(PathSegmentName.of("personal-bills"))
+            .linkName(LinkName.of("personal-bills"))
+            .versioningEnabled(true)
+            .attribute(INVOICE_NUMBER)
+            .attribute(INVOICE_AMOUNT)
+            .build();
+
     private static final Entity VERSIONED_INVOICE = Entity.builder()
             .name(EntityName.of("company_invoice"))
             .table(TableName.of("company_invoice"))
@@ -438,6 +448,66 @@ class JOOQTableCreatorTest {
 
         tableCreator.dropTables(application);
         assertTrue(getTables("public").isEmpty());
+    }
+
+    @Test
+    void applicationWithTwoVersionedEntities() {
+        var application = Application.builder()
+                .name(ApplicationName.of("two-versioned-entities-application"))
+                .entity(VERSIONED_INVOICE)
+                .entity(VERSIONED_BILL)
+                .build();
+
+        // Every history table needs its own generated primary key index in the same schema
+        tableCreator.createTables(application);
+
+        assertEquals(List.of("entity_id", "revision_number"),
+                getConstraintColumns("company_invoice_history", "PRIMARY KEY"));
+        assertEquals(List.of("entity_id", "revision_number"),
+                getConstraintColumns("personal_bill_history", "PRIMARY KEY"));
+        assertEquals("company_invoice", getForeignKeys("public", "company_invoice_history").get("entity_id"));
+        assertEquals("personal_bill", getForeignKeys("public", "personal_bill_history").get("entity_id"));
+
+        tableCreator.dropTables(application);
+        assertTrue(getTables("public").isEmpty());
+    }
+
+    @Test
+    void applicationWithTwoVersionedEntitiesWithMaximumLengthTableNames() {
+        // 55 bytes is the longest table name whose history table still fits the 63-byte identifier limit, so the
+        // generated primary key index names are truncated by PostgreSQL and must still be unique
+        var firstTable = "a".repeat(54) + "1";
+        var secondTable = "a".repeat(54) + "2";
+        var application = Application.builder()
+                .name(ApplicationName.of("long-versioned-entities-application"))
+                .entity(versionedEntity("personal_bill", firstTable))
+                .entity(versionedEntity("company_invoice", secondTable))
+                .build();
+
+        tableCreator.createTables(application);
+
+        assertEquals(List.of("entity_id", "revision_number"),
+                getConstraintColumns(firstTable + "_history", "PRIMARY KEY"));
+        assertEquals(List.of("entity_id", "revision_number"),
+                getConstraintColumns(secondTable + "_history", "PRIMARY KEY"));
+
+        tableCreator.dropTables(application);
+        assertTrue(getTables("public").isEmpty());
+    }
+
+    private static Entity versionedEntity(String name, String table) {
+        return Entity.builder()
+                .name(EntityName.of(name))
+                .pathSegment(PathSegmentName.of(name + "s"))
+                .linkName(LinkName.of(name + "s"))
+                .table(TableName.of(table))
+                .versioningEnabled(true)
+                .attribute(SimpleAttribute.builder()
+                        .name(AttributeName.of("number"))
+                        .column(ColumnName.of("number"))
+                        .type(Type.TEXT)
+                        .build())
+                .build();
     }
 
     @Test
