@@ -191,43 +191,29 @@ public class LinkRestControllerTest {
     @FunctionalInterface
     interface DomainExpectation extends ThrowingConsumer<Optional<? extends StoredLinkValue>> {}
 
-    static Stream<Arguments> path_linkSower_etagHeaderName_arguments() {
-        return Stream.of(
-                Arguments.argumentSet("getTextLink_ifNoneMatch",
-                        SUMMARY_LINK_PATH,
-                        (LinkSeeding) LinkRestControllerTest::seedSummary,
-                        HttpHeaders.IF_NONE_MATCH),
-                Arguments.argumentSet("getContentLink_ifNoneMatch",
-                        PORTRAIT_LINK_PATH,
-                        (LinkSeeding) LinkRestControllerTest::seedPortrait,
-                        HttpHeaders.IF_NONE_MATCH)
-        );
-    }
-
     @Nested
     class HeadLink {
 
         @ParameterizedTest
-        @MethodSource("withoutIfMatch_respond204_withoutContentstore_arguments")
+        @MethodSource
         void test_withoutIfMatch_respond204_withoutContentstore(String endpoint, LinkSeeding linkSeeding, List<ResultMatcher> expectations)
                 throws Exception {
             var personUrl = createPerson();
             linkSeeding.seed(LinkRestControllerTest.this, personUrl);
             mockMvc.perform(head(personUrl + endpoint))
+                    .andExpect(status().isOk())
+                    .andExpect(header().exists(HttpHeaders.ETAG))
                     .andExpectAll(expectations.toArray(new ResultMatcher[0]));
             Mockito.verify(contentStoreSpy, Mockito.never()).getReader(any(), any());
         }
 
-        static Stream<Arguments> withoutIfMatch_respond204_withoutContentstore_arguments() {
+        static Stream<Arguments> test_withoutIfMatch_respond204_withoutContentstore() {
             return Stream.of(
                     Arguments.argumentSet(
                             "textLinkReturnsWithoutContent",
                             SUMMARY_LINK_PATH,
                             (LinkSeeding) LinkRestControllerTest::seedSummary,
-                            List.of(
-                                    status().isOk(),
-                                    header().exists(HttpHeaders.ETAG),
-                                    header().string(HttpHeaders.CONTENT_LENGTH, String.valueOf(SUMMARY_BYTES.length)),
+                            List.of(header().string(HttpHeaders.CONTENT_LENGTH, String.valueOf(SUMMARY_BYTES.length)),
                                     content().contentType(MediaType.TEXT_PLAIN),
                                     content().bytes(new byte[SUMMARY_BYTES.length]))
                     ),
@@ -235,10 +221,7 @@ public class LinkRestControllerTest {
                             "contentLinkReturnsWithoutContent",
                             PORTRAIT_LINK_PATH,
                             (LinkSeeding) LinkRestControllerTest::seedPortrait,
-                            List.of(
-                                    status().isOk(),
-                                    header().exists(HttpHeaders.ETAG),
-                                    header().string(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(PORTRAIT_CONTENT_FILE.getOriginalFilename(), StandardCharsets.UTF_8).build().toString()),
+                            List.of(header().string(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(PORTRAIT_CONTENT_FILE.getOriginalFilename(), StandardCharsets.UTF_8).build().toString()),
                                     header().string(HttpHeaders.CONTENT_LENGTH, String.valueOf(PORTRAIT_CONTENT_BYTES.length)),
                                     content().contentType(PORTRAIT_CONTENT_FILE.getContentType()),
                                     content().bytes(new byte[PORTRAIT_CONTENT_BYTES.length]))
@@ -247,39 +230,34 @@ public class LinkRestControllerTest {
         }
 
         @ParameterizedTest
-        @MethodSource("onLinkWithoutContent_respond404_withoutContentstore_arguments")
-        void test_onLinkWithoutContent_respond404_withoutContentstore(String endpoint, List<ResultMatcher> expectations)
+        @MethodSource
+        void test_onLinkWithoutContent_respond404_withoutContentstore(String endpoint)
                 throws Exception {
             var personUrl = createPerson();
             mockMvc.perform(head(personUrl + endpoint))
-                    .andExpectAll(expectations.toArray(new ResultMatcher[0]));
+                    .andExpect(ProblemDetailsMockMvcMatchers.problemDetails()
+                            .withStatusCode(HttpStatus.NOT_FOUND)
+                            .withType("https://contentgrid.cloud/problems/not-found/content")
+                            .withTitle("Content not found"));
             Mockito.verify(contentStoreSpy, Mockito.never()).getReader(any(), any());
         }
 
-        static Stream<Arguments> onLinkWithoutContent_respond404_withoutContentstore_arguments() {
-            var problemDetailsResultMatcher =
-                    ProblemDetailsMockMvcMatchers.problemDetails()
-                            .withStatusCode(HttpStatus.NOT_FOUND)
-                            .withType("https://contentgrid.cloud/problems/not-found/content")
-                            .withTitle("Content not found");
-
+        static Stream<Arguments> test_onLinkWithoutContent_respond404_withoutContentstore() {
             return Stream.of(
                     Arguments.argumentSet(
                             "textLinkEmptyReturns404",
-                            SUMMARY_LINK_PATH,
-                            List.of(problemDetailsResultMatcher)
+                            SUMMARY_LINK_PATH
                     ),
                     Arguments.argumentSet(
                             "contentLinkEmptyReturns404",
-                            PORTRAIT_LINK_PATH,
-                            List.of(problemDetailsResultMatcher)
+                            PORTRAIT_LINK_PATH
                     )
             );
         }
 
         @ParameterizedTest
-        @MethodSource("com.contentgrid.appserver.rest.entity.LinkRestControllerTest#path_linkSower_etagHeaderName_arguments")
-        void test_Responds304_IfEtagUnchanged(String endpoint, LinkSeeding linkSeeding, String headerName) throws Exception {
+        @MethodSource
+        void test_Responds304_IfEtagUnchanged(String endpoint, LinkSeeding linkSeeding) throws Exception {
             var personUrl = createPerson();
             linkSeeding.seed(LinkRestControllerTest.this, personUrl);
 
@@ -289,8 +267,21 @@ public class LinkRestControllerTest {
                     .getResponse()
                     .getHeader(HttpHeaders.ETAG);
 
-            mockMvc.perform(get(personUrl + endpoint).header(headerName, etag))
+            mockMvc.perform(get(personUrl + endpoint).header(HttpHeaders.IF_NONE_MATCH, etag))
                     .andExpect(status().isNotModified());
+        }
+
+        static Stream<Arguments> test_Responds304_IfEtagUnchanged() {
+            return Stream.of(
+                    Arguments.argumentSet("getTextLink_ifNoneMatch",
+                            SUMMARY_LINK_PATH,
+                            (LinkSeeding) LinkRestControllerTest::seedSummary
+                    ),
+                    Arguments.argumentSet("getContentLink_ifNoneMatch",
+                            PORTRAIT_LINK_PATH,
+                            (LinkSeeding) LinkRestControllerTest::seedPortrait
+                    )
+            );
         }
 
     }
@@ -321,8 +312,8 @@ public class LinkRestControllerTest {
         }
 
         @ParameterizedTest
-        @MethodSource("path_linkSower_contentType_contentBytes_arguments")
-        void test_success(String endpoint, LinkSeeding linkSeeding, String contentType, String contents) throws Exception {
+        @MethodSource
+        void test_withoutIfMatch_success_returns200Ok(String endpoint, LinkSeeding linkSeeding, String contentType, String contents) throws Exception {
             var personUrl = createPerson();
             linkSeeding.seed(LinkRestControllerTest.this, personUrl);
 
@@ -331,6 +322,21 @@ public class LinkRestControllerTest {
                     .andExpect(header().exists(HttpHeaders.ETAG))
                     .andExpect(header().string(HttpHeaders.CONTENT_TYPE, contentType))
                     .andExpect(content().string(contents));
+        }
+
+        static Stream<Arguments> test_withoutIfMatch_success_returns200Ok() {
+            return Stream.of(
+                    Arguments.argumentSet("getTextLink",
+                            SUMMARY_LINK_PATH,
+                            (LinkSeeding) LinkRestControllerTest::seedSummary,
+                            "text/plain",
+                            "person summary"),
+                    Arguments.argumentSet("getContentLink",
+                            PORTRAIT_LINK_PATH,
+                            (LinkSeeding) LinkRestControllerTest::seedPortrait,
+                            "image/png",
+                            "portrait data")
+            );
         }
 
         @ParameterizedTest
@@ -342,22 +348,6 @@ public class LinkRestControllerTest {
                             .withStatusCode(HttpStatus.NOT_FOUND)
                             .withType("https://contentgrid.cloud/problems/not-found/content")
                             .withTitle("Content not found"));
-        }
-
-        @ParameterizedTest
-        @MethodSource("com.contentgrid.appserver.rest.entity.LinkRestControllerTest#path_linkSower_etagHeaderName_arguments")
-        void test_withIfNoneMatchEtagHeaderAndCorrectEtag_returns304Unmodified(String endpoint, LinkSeeding linkSeeding, String etagHeaderName) throws Exception {
-            var personUrl = createPerson();
-            linkSeeding.seed(LinkRestControllerTest.this, personUrl);
-
-            var etag = mockMvc.perform(get(personUrl + endpoint))
-                    .andExpect(status().isOk())
-                    .andReturn()
-                    .getResponse()
-                    .getHeader(HttpHeaders.ETAG);
-
-            mockMvc.perform(get(personUrl + endpoint).header(etagHeaderName, etag))
-                    .andExpect(status().isNotModified());
         }
 
         @ParameterizedTest
@@ -378,19 +368,20 @@ public class LinkRestControllerTest {
                     );
         }
 
-        static Stream<Arguments> path_linkSower_contentType_contentBytes_arguments() {
-            return Stream.of(
-                    Arguments.argumentSet("getTextLink",
-                            SUMMARY_LINK_PATH,
-                            (LinkSeeding) LinkRestControllerTest::seedSummary,
-                            "text/plain",
-                            "person summary"),
-                    Arguments.argumentSet("getContentLink",
-                            PORTRAIT_LINK_PATH,
-                            (LinkSeeding) LinkRestControllerTest::seedPortrait,
-                            "image/png",
-                            "portrait data")
-            );
+        @ParameterizedTest
+        @MethodSource("path_linkSeeding_arguments")
+        void test_withIfNoneMatchEtagHeaderAndCorrectEtag_returns304Unmodified(String endpoint, LinkSeeding linkSeeding) throws Exception {
+            var personUrl = createPerson();
+            linkSeeding.seed(LinkRestControllerTest.this, personUrl);
+
+            var etag = mockMvc.perform(get(personUrl + endpoint))
+                    .andExpect(status().isOk())
+                    .andReturn()
+                    .getResponse()
+                    .getHeader(HttpHeaders.ETAG);
+
+            mockMvc.perform(get(personUrl + endpoint).header(HttpHeaders.IF_NONE_MATCH, etag))
+                    .andExpect(status().isNotModified());
         }
 
         static Stream<Arguments> path_linkSeeding_arguments() {
@@ -405,7 +396,7 @@ public class LinkRestControllerTest {
     class UpdateLink {
 
         @ParameterizedTest
-        @MethodSource("withoutIfMatch_returns204NoContent_arguments")
+        @MethodSource
         void test_withoutIfMatch_returns204NoContent(
                 String endpoint,
                 Map<String, Object> headers,
@@ -428,7 +419,7 @@ public class LinkRestControllerTest {
             assertThat(linkLookup.find(LinkRestControllerTest.this, personUrl)).satisfies(domainExpectation);
         }
 
-        static Stream<Arguments> withoutIfMatch_returns204NoContent_arguments() {
+        static Stream<Arguments> test_withoutIfMatch_returns204NoContent() {
             return Stream.of(
                     Arguments.argumentSet(
                             "textLink",
@@ -461,7 +452,7 @@ public class LinkRestControllerTest {
         }
 
         @ParameterizedTest
-        @MethodSource("withoutRequestBody_returns204NoContent_arguments")
+        @MethodSource
         void test_withoutRequestBody_returns204NoContent(
                 String endpoint,
                 Map<String, Object> headers,
@@ -481,7 +472,7 @@ public class LinkRestControllerTest {
             assertThat(linkLookup.find(LinkRestControllerTest.this, personUrl)).satisfies(domainExpectation);
         }
 
-        static Stream<Arguments> withoutRequestBody_returns204NoContent_arguments() {
+        static Stream<Arguments> test_withoutRequestBody_returns204NoContent() {
             return Stream.of(
                     Arguments.argumentSet(
                             "textLink",
@@ -515,7 +506,7 @@ public class LinkRestControllerTest {
         }
 
         @ParameterizedTest
-        @MethodSource("withIfMatchAndCorrectEtag_returns204NoContent_arguments")
+        @MethodSource
         void test_withIfMatchAndCorrectEtag_returns204NoContent(
                 String endpoint,
                 Map<String, Object> headers,
@@ -552,7 +543,7 @@ public class LinkRestControllerTest {
             assertThat(linkLookup.find(LinkRestControllerTest.this, personUrl)).satisfies(domainExpectation);
         }
 
-        static Stream<Arguments> withIfMatchAndCorrectEtag_returns204NoContent_arguments() {
+        static Stream<Arguments> test_withIfMatchAndCorrectEtag_returns204NoContent() {
             return Stream.of(
                     Arguments.argumentSet(
                             "textLink",
@@ -585,7 +576,7 @@ public class LinkRestControllerTest {
         }
 
         @ParameterizedTest
-        @MethodSource("withIfMatchAndIncorrectEtag_returns412PreconditionFailed_withUnsatisfiedVersionProblemDetails_arguments")
+        @MethodSource
         void test_withIfMatchAndIncorrectEtag_returns412PreconditionFailed_withUnsatisfiedVersionProblemDetails(
                 String endpoint,
                 Map<String, Object> headers,
@@ -623,7 +614,7 @@ public class LinkRestControllerTest {
 
         }
 
-        static Stream<Arguments> withIfMatchAndIncorrectEtag_returns412PreconditionFailed_withUnsatisfiedVersionProblemDetails_arguments() {
+        static Stream<Arguments> test_withIfMatchAndIncorrectEtag_returns412PreconditionFailed_withUnsatisfiedVersionProblemDetails() {
             return Stream.of(
                     Arguments.argumentSet("textLink",
                             SUMMARY_LINK_PATH,
@@ -691,7 +682,7 @@ public class LinkRestControllerTest {
         }
 
         @ParameterizedTest
-        @MethodSource("partialPutNotSupported_returns400BadRequest_withForbiddenHeaderProblemDetails_arguments")
+        @MethodSource
         void test_partialPutNotSupported_returns400BadRequest_withForbiddenHeaderProblemDetails(
                 String endpoint,
                 Map<String, Object> headers,
@@ -714,7 +705,7 @@ public class LinkRestControllerTest {
             Mockito.verifyNoInteractions(contentStoreSpy);
         }
 
-        static Stream<Arguments> partialPutNotSupported_returns400BadRequest_withForbiddenHeaderProblemDetails_arguments() {
+        static Stream<Arguments> test_partialPutNotSupported_returns400BadRequest_withForbiddenHeaderProblemDetails() {
             return Stream.of(
                     Arguments.argumentSet("textLink",
                             SUMMARY_LINK_PATH,
@@ -736,7 +727,7 @@ public class LinkRestControllerTest {
     class DeleteLink {
 
         @ParameterizedTest
-        @MethodSource("withoutIfMatch_success_returns204NoContent_arguments")
+        @MethodSource
         void test_withoutIfMatch_success_returns204NoContent(
                 String endpoint,
                 LinkSeeding linkSeeding,
@@ -750,7 +741,7 @@ public class LinkRestControllerTest {
             assertThat(linkLookup.find(LinkRestControllerTest.this, personUrl)).isEmpty();
         }
 
-        static Stream<Arguments> withoutIfMatch_success_returns204NoContent_arguments() {
+        static Stream<Arguments> test_withoutIfMatch_success_returns204NoContent() {
             return Stream.of(
                     Arguments.argumentSet("textLink",
                             SUMMARY_LINK_PATH,
@@ -766,7 +757,7 @@ public class LinkRestControllerTest {
         }
 
         @ParameterizedTest
-        @MethodSource("withIfMatchAndIncorrectEtag_returns412PreconditionFailed_withUnsatisfiedVersionProblemDetails_arguments")
+        @MethodSource
         void test_withIfMatchAndIncorrectEtag_returns412PreconditionFailed_withUnsatisfiedVersionProblemDetails(
                 String endpoint,
                 LinkSeeding linkSeeding,
@@ -787,7 +778,7 @@ public class LinkRestControllerTest {
             assertThat(linkLookup.find(LinkRestControllerTest.this, personUrl)).satisfies(domainExpectation);
         }
 
-        static Stream<Arguments> withIfMatchAndIncorrectEtag_returns412PreconditionFailed_withUnsatisfiedVersionProblemDetails_arguments() {
+        static Stream<Arguments> test_withIfMatchAndIncorrectEtag_returns412PreconditionFailed_withUnsatisfiedVersionProblemDetails() {
             return Stream.of(
                     Arguments.argumentSet("textLink",
                             SUMMARY_LINK_PATH,
