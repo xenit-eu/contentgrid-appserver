@@ -70,6 +70,12 @@ public class Application {
     public static final String APP_SERVER_VERSION = Application.class.getPackage().getImplementationVersion();
 
     /**
+     * The path segment that exposes the version history of an item. It is reserved at the item property position: a
+     * content attribute or relation endpoint may not use it, because the history routes would shadow it.
+     */
+    public static final String VERSION_HISTORY_PATH_SEGMENT = ".versions";
+
+    /**
      * Constructs an Application with the specified parameters.
      *
      * @param name the application name
@@ -118,6 +124,10 @@ public class Application {
             ensureRequiredRelationFiltersPresent(relation.inverse());
             this.relations.add(relation);
         });
+
+        // Validating the reserved version history path at the item property position
+        this.entities.values().forEach(this::validateReservedItemPathSegments);
+        this.relations.forEach(this::validateReservedRelationPathSegments);
 
         // Validating entity search filters (happens here rather than in Entity because they might go across relations)
         this.entities.values().forEach(this::validateEntitySearchFilters);
@@ -391,6 +401,28 @@ public class Application {
                     }
             }
         });
+    }
+
+    private void validateReservedItemPathSegments(Entity entity) {
+        entity.getContentAttributes().stream()
+                .filter(attribute -> VERSION_HISTORY_PATH_SEGMENT.equals(attribute.getPathSegment().getValue()))
+                .findFirst()
+                .ifPresent(attribute -> {
+                    throw new InvalidArgumentModelException(
+                            "Content attribute %s of entity %s cannot use the reserved path segment %s; it exposes the version history of an item"
+                                    .formatted(attribute.getName(), entity.getName(), VERSION_HISTORY_PATH_SEGMENT));
+                });
+    }
+
+    private void validateReservedRelationPathSegments(Relation relation) {
+        for (var endpoint : List.of(relation.getSourceEndPoint(), relation.getTargetEndPoint())) {
+            if (endpoint.getPathSegment() != null
+                    && VERSION_HISTORY_PATH_SEGMENT.equals(endpoint.getPathSegment().getValue())) {
+                throw new InvalidArgumentModelException(
+                        "Relation endpoint %s on entity %s cannot use the reserved path segment %s; it exposes the version history of an item"
+                                .formatted(endpoint.getName(), endpoint.getEntity(), VERSION_HISTORY_PATH_SEGMENT));
+            }
+        }
     }
 
     private void validateEntityVersioning(Entity entity) {

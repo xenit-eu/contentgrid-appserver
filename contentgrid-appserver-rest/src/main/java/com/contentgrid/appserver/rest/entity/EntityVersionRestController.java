@@ -47,7 +47,7 @@ import org.springframework.web.bind.annotation.RestController;
  */
 @RestController
 @SpecializedOnEntity(entityPathVariable = "entityName")
-@RequestMapping("/.contentgrid/versions/{entityName}")
+@RequestMapping("/{entityName}/{id}/" + Application.VERSION_HISTORY_PATH_SEGMENT)
 @RequiredArgsConstructor
 public class EntityVersionRestController {
 
@@ -59,7 +59,7 @@ public class EntityVersionRestController {
     /**
      * Lists the revisions of one entity that the caller may read, newest first.
      */
-    @GetMapping("/{id}")
+    @GetMapping
     public CollectionModel<EntityVersionRepresentationModel> listVersions(
             Application application,
             @PathVariable PathSegmentName entityName,
@@ -85,7 +85,7 @@ public class EntityVersionRestController {
      * Serves the metadata and the links of one historical revision. The links to the content attributes point at the
      * files of that revision.
      */
-    @GetMapping("/{id}/{revisionNumber}")
+    @GetMapping("/{revisionNumber}")
     public ResponseEntity<EntityDataRepresentationModel> getVersion(
             Application application,
             @PathVariable PathSegmentName entityName,
@@ -110,7 +110,7 @@ public class EntityVersionRestController {
     /**
      * Serves the bytes of one content attribute of one historical revision.
      */
-    @GetMapping("/{id}/{revisionNumber}/content/{propertyName}")
+    @GetMapping("/{revisionNumber}/content/{propertyName}")
     @SpecializedOnPropertyType(type = PropertyType.CONTENT_ATTRIBUTE, entityPathVariable = "entityName",
             propertyPathVariable = "propertyName")
     public ResponseEntity<Resource> getVersionContent(
@@ -131,7 +131,7 @@ public class EntityVersionRestController {
     /**
      * Same as {@link #getVersionContent}, but without retrieving the file from the content store.
      */
-    @RequestMapping(value = "/{id}/{revisionNumber}/content/{propertyName}", method = {RequestMethod.HEAD})
+    @RequestMapping(value = "/{revisionNumber}/content/{propertyName}", method = {RequestMethod.HEAD})
     @SpecializedOnPropertyType(type = PropertyType.CONTENT_ATTRIBUTE, entityPathVariable = "entityName",
             propertyPathVariable = "propertyName")
     public ResponseEntity<Resource> headVersionContent(

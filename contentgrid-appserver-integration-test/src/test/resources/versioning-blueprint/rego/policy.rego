@@ -28,6 +28,14 @@ allow if {
 
 is_company_invoice_request if {
 	input.request.path[0] == "company-invoices"
+	not is_company_invoice_version_request
+}
+
+# The version history and the historical files are read-only routes under the item:
+# /company-invoices/{id}/.versions[/{revision}[/content/{attribute}]].
+is_company_invoice_version_request if {
+	input.request.path[0] == "company-invoices"
+	input.request.path[2] == ".versions"
 }
 
 # A platform administrator may transfer an invoice to another company. This rule does not reference input.entity, so
@@ -39,9 +47,10 @@ allow if {
 	input.request.path[0] == "company-invoices"
 }
 
-# The version history and the historical files live in the platform namespace, next to the current item paths.
-is_company_invoice_request if {
-	input.request.path[0] == ".contentgrid"
-	input.request.path[1] == "versions"
-	input.request.path[2] == "company-invoices"
+# Historical reads use the same company predicate as the current item; they have no write routes.
+allow if {
+	input.auth.authenticated == true
+	input.request.method in {"GET", "HEAD"}
+	is_company_invoice_version_request
+	input.entity.company == input.auth.principal.company
 }

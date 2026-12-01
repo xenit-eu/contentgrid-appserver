@@ -148,7 +148,8 @@ These properties identify the running deployment and are used by both the actuat
 
 An entity with `"versioningEnabled": true` advertises its read-only history through HAL links. Clients follow those
 links; the version URLs are not constructed by the client. Unversioned entities keep their current API and advertise
-no history.
+no history. The `.versions` path segment is reserved at the item property position: an application model cannot use it
+as a content attribute or relation endpoint path segment.
 
 ### Current item
 
@@ -161,15 +162,15 @@ no history.
 
 ### History collection
 
-`GET /.contentgrid/versions/{entityPathSegment}/{id}` returns a normal HAL page. The revisions are embedded under
+`GET /{entityPathSegment}/{id}/.versions` returns a normal HAL page. The revisions are embedded under
 `cg:version`, newest first, and are filtered to the revisions the caller may read before paging and counting:
 
 ```json
 {
   "_links": {
-    "self": { "href": ".../.contentgrid/versions/company-invoices/{id}" },
+    "self": { "href": ".../company-invoices/{id}/.versions" },
     "next": { "href": "...?_cursor=..." },
-    "cg:current-version": { "href": ".../.contentgrid/versions/company-invoices/{id}/3" }
+    "cg:current-version": { "href": ".../company-invoices/{id}/.versions/3" }
   },
   "_embedded": {
     "cg:version": [
@@ -177,7 +178,7 @@ no history.
         "revisionNumber": 3,
         "label": "Metadata updated",
         "createdAt": "2025-11-27T16:20:00Z",
-        "_links": { "self": { "href": ".../.contentgrid/versions/company-invoices/{id}/3" } }
+        "_links": { "self": { "href": ".../company-invoices/{id}/.versions/3" } }
       }
     ]
   },
@@ -190,7 +191,7 @@ no history.
 
 ### Historical item
 
-`GET /.contentgrid/versions/{entityPathSegment}/{id}/{revisionNumber}` returns the entity representation of that
+`GET /{entityPathSegment}/{id}/.versions/{revisionNumber}` returns the entity representation of that
 snapshot. Its attributes belong to the revision, the server-generated metadata is grouped under `revision`, and the
 usual links are resolved against the snapshot:
 
@@ -200,10 +201,10 @@ usual links are resolved against the snapshot:
   "billing_month": "2025-11",
   "revision": { "revisionNumber": 1, "label": "Created", "createdAt": "2025-11-27T16:10:00Z" },
   "_links": {
-    "self": { "href": ".../.contentgrid/versions/company-invoices/{id}/1" },
+    "self": { "href": ".../company-invoices/{id}/.versions/1" },
     "cg:current-item": { "href": ".../company-invoices/{id}" },
     "profile": { "href": ".../profile/company-invoices" },
-    "cg:content": [ { "name": "document", "href": ".../.contentgrid/versions/company-invoices/{id}/1/content/document" } ]
+    "cg:content": [ { "name": "document", "href": ".../company-invoices/{id}/.versions/1/content/document" } ]
   }
 }
 ```
@@ -213,7 +214,7 @@ the snapshot has no `cg:content` link, and its content URL returns `404`; it nev
 
 ### Historical content
 
-`GET` and `HEAD` on `/.contentgrid/versions/{entityPathSegment}/{id}/{revisionNumber}/content/{contentPathSegment}`
+`GET` and `HEAD` on `/{entityPathSegment}/{id}/.versions/{revisionNumber}/content/{contentPathSegment}`
 serve the bytes that belong to that revision with the same `Content-Type`, `Content-Disposition` filename and byte-range
 behaviour as the current content endpoint. A historical file has no `ETag`; the current item keeps its existing
 `ETag` and `If-Match` semantics.

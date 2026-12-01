@@ -160,7 +160,7 @@ class EntityVersionIntegrationTest {
         assertThat(labels(history)).containsExactly("Metadata updated");
         assertThat(history.at("/page/total_items_exact").asInt()).isEqualTo(1);
         assertThat(history.at("/_links/cg:current-version/href").asText())
-                .endsWith("/company-invoices/%s/3".formatted(invoiceId));
+                .endsWith("/company-invoices/%s/.versions/3".formatted(invoiceId));
 
         assertThat(send("GET", versionUrl(invoiceId, 3), owner, null, null, Map.of()).statusCode()).isEqualTo(200);
         assertThat(send("GET", versionUrl(invoiceId, 1), owner, null, null, Map.of()).statusCode()).isEqualTo(404);
@@ -237,7 +237,7 @@ class EntityVersionIntegrationTest {
     }
 
     private String historyUrl(String invoiceId) {
-        return "/.contentgrid/versions/company-invoices/" + invoiceId;
+        return "/company-invoices/" + invoiceId + "/.versions";
     }
 
     private String versionUrl(String invoiceId, long revisionNumber) {

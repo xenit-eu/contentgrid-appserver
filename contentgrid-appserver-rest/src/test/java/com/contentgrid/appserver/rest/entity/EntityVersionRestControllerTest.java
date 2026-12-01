@@ -256,7 +256,7 @@ class EntityVersionRestControllerTest {
     }
 
     private String versionHistoryUrl(String invoiceId) {
-        return "http://localhost/.contentgrid/versions/company-invoices/" + invoiceId;
+        return "http://localhost/company-invoices/" + invoiceId + "/.versions";
     }
 
     private String versionUrl(String invoiceId, long revisionNumber) {
@@ -387,7 +387,7 @@ class EntityVersionRestControllerTest {
                     .getResponse();
             var noteId = jsonMapper.readTree(response.getContentAsString()).get("id").asText();
 
-            mockMvc.perform(get("/.contentgrid/versions/expense-notes/{id}", noteId))
+            mockMvc.perform(get("/expense-notes/{id}/.versions", noteId))
                     .andExpect(ProblemDetailsMockMvcMatchers.problemDetails()
                             .withStatusCode(HttpStatus.NOT_FOUND)
                             .withType("https://contentgrid.cloud/problems/not-found/entity-item"));
@@ -478,7 +478,7 @@ class EntityVersionRestControllerTest {
                     .getResponse();
             var noteId = jsonMapper.readTree(response.getContentAsString()).get("id").asText();
 
-            mockMvc.perform(get("/.contentgrid/versions/expense-notes/{id}/1", noteId))
+            mockMvc.perform(get("/expense-notes/{id}/.versions/1", noteId))
                     .andExpect(ProblemDetailsMockMvcMatchers.problemDetails()
                             .withStatusCode(HttpStatus.NOT_FOUND)
                             .withType("https://contentgrid.cloud/problems/not-found/entity-item"));
@@ -563,6 +563,22 @@ class EntityVersionRestControllerTest {
 
             // The rejected requests did not add a revision
             assertThat(revisionNumbers(getJson(versionHistoryUrl(invoiceId)))).hasSize(5);
+        }
+    }
+
+    @Nested
+    class RetiredPlatformScopedRoute {
+
+        @Test
+        void oldPlatformScopedHistoryRouteNoLongerServesHistory() throws Exception {
+            var invoiceId = createInvoiceWithRevisions();
+
+            mockMvc.perform(get("/.contentgrid/versions/company-invoices/{id}", invoiceId))
+                    .andExpect(status().isNotFound());
+            mockMvc.perform(get("/.contentgrid/versions/company-invoices/{id}/1", invoiceId))
+                    .andExpect(status().isNotFound());
+            mockMvc.perform(get("/.contentgrid/versions/company-invoices/{id}/1/content/document", invoiceId))
+                    .andExpect(status().isNotFound());
         }
     }
 
