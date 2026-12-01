@@ -699,8 +699,8 @@ public class LinkRestControllerTest {
                             .withStatusCode(HttpStatus.BAD_REQUEST)
                             .withType("https://contentgrid.cloud/problems/invalid-request/forbidden-header")
                             .withTitle("Forbidden request header")
-                            .withDetail("Request header 'Content-Range' is not allowed")
-                            .withField("header", "Content-Range")
+                            .withDetail("Request header 'Range' is not allowed")
+                            .withField("header", "Range")
                     );
             Mockito.verifyNoInteractions(contentStoreSpy);
         }
@@ -710,13 +710,13 @@ public class LinkRestControllerTest {
                     Arguments.argumentSet("textLink",
                             SUMMARY_LINK_PATH,
                             Map.of(HttpHeaders.CONTENT_TYPE, MediaType.TEXT_PLAIN,
-                                    HttpHeaders.CONTENT_RANGE, "bytes 0-3"),
+                                    HttpHeaders.RANGE, "bytes 0-3"),
                             "first summary".getBytes(StandardCharsets.UTF_8)
                     ),
                     Arguments.argumentSet("contentLink",
                             PORTRAIT_LINK_PATH,
                             Map.of(HttpHeaders.CONTENT_TYPE, MediaType.IMAGE_JPEG,
-                                    HttpHeaders.CONTENT_RANGE, "bytes 0-3"),
+                                    HttpHeaders.RANGE, "bytes 0-3"),
                             "portrait data".getBytes(StandardCharsets.UTF_8)
                     )
             );
