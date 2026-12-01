@@ -34,15 +34,18 @@ import com.contentgrid.appserver.rest.test.ProblemDetailsMockMvcMatchers;
 import com.contentgrid.appserver.rest.test.TestApplication;
 import com.contentgrid.appserver.rest.test.WithMockJwt;
 import java.io.ByteArrayInputStream;
-import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
+import java.util.Map.Entry;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Stream;
+import org.assertj.core.api.InstanceOfAssertFactories;
+import org.assertj.core.api.ThrowingConsumer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.AutoClose;
 import org.junit.jupiter.api.BeforeEach;
@@ -175,10 +178,29 @@ public class LinkRestControllerTest {
                 .map(ContentValue.class::cast);
     }
 
-    static Stream<Arguments> path_etagHeaderName_arguments() {
+    @FunctionalInterface
+    interface LinkSeeding {
+        StoredLinkValue seed(LinkRestControllerTest test, String personUrl) throws InvalidPropertyDataException;
+    }
+
+    @FunctionalInterface
+    interface LinkLookup {
+        Optional<? extends StoredLinkValue> find(LinkRestControllerTest test, String personUrl);
+    }
+
+    @FunctionalInterface
+    interface DomainExpectation extends ThrowingConsumer<Optional<? extends StoredLinkValue>> {}
+
+    static Stream<Arguments> path_linkSower_etagHeaderName_arguments() {
         return Stream.of(
-                Arguments.argumentSet("getTextLink_ifNoneMatch", SUMMARY_LINK_PATH, HttpHeaders.IF_NONE_MATCH),
-                Arguments.argumentSet("getContentLink_ifNoneMatch", PORTRAIT_LINK_PATH, HttpHeaders.IF_NONE_MATCH)
+                Arguments.argumentSet("getTextLink_ifNoneMatch",
+                        SUMMARY_LINK_PATH,
+                        (LinkSeeding) LinkRestControllerTest::seedSummary,
+                        HttpHeaders.IF_NONE_MATCH),
+                Arguments.argumentSet("getContentLink_ifNoneMatch",
+                        PORTRAIT_LINK_PATH,
+                        (LinkSeeding) LinkRestControllerTest::seedPortrait,
+                        HttpHeaders.IF_NONE_MATCH)
         );
     }
 
@@ -186,25 +208,22 @@ public class LinkRestControllerTest {
     class HeadLink {
 
         @ParameterizedTest
-        @MethodSource("headLinkRespond204WithoutContentstoreArguments")
-        void testHeadLinkRespond204WithoutContentstore(String endpoint, List<ResultMatcher> expectations)
+        @MethodSource("withoutIfMatch_respond204_withoutContentstore_arguments")
+        void test_withoutIfMatch_respond204_withoutContentstore(String endpoint, LinkSeeding linkSeeding, List<ResultMatcher> expectations)
                 throws Exception {
             var personUrl = createPerson();
-            if (endpoint.equals(SUMMARY_LINK_PATH)) {
-                seedSummary(personUrl);
-            } else {
-                seedPortrait(personUrl);
-            }
+            linkSeeding.seed(LinkRestControllerTest.this, personUrl);
             mockMvc.perform(head(personUrl + endpoint))
                     .andExpectAll(expectations.toArray(new ResultMatcher[0]));
             Mockito.verify(contentStoreSpy, Mockito.never()).getReader(any(), any());
         }
 
-        static Stream<Arguments> headLinkRespond204WithoutContentstoreArguments() {
+        static Stream<Arguments> withoutIfMatch_respond204_withoutContentstore_arguments() {
             return Stream.of(
                     Arguments.argumentSet(
                             "textLinkReturnsWithoutContent",
                             SUMMARY_LINK_PATH,
+                            (LinkSeeding) LinkRestControllerTest::seedSummary,
                             List.of(
                                     status().isOk(),
                                     header().exists(HttpHeaders.ETAG),
@@ -215,6 +234,7 @@ public class LinkRestControllerTest {
                     Arguments.argumentSet(
                             "contentLinkReturnsWithoutContent",
                             PORTRAIT_LINK_PATH,
+                            (LinkSeeding) LinkRestControllerTest::seedPortrait,
                             List.of(
                                     status().isOk(),
                                     header().exists(HttpHeaders.ETAG),
@@ -227,8 +247,8 @@ public class LinkRestControllerTest {
         }
 
         @ParameterizedTest
-        @MethodSource("headLinkRespond404WithoutContentstoreArguments")
-        void testHeadLinkRespond404WithoutContentstore(String endpoint, List<ResultMatcher> expectations)
+        @MethodSource("onLinkWithoutContent_respond404_withoutContentstore_arguments")
+        void test_onLinkWithoutContent_respond404_withoutContentstore(String endpoint, List<ResultMatcher> expectations)
                 throws Exception {
             var personUrl = createPerson();
             mockMvc.perform(head(personUrl + endpoint))
@@ -236,7 +256,7 @@ public class LinkRestControllerTest {
             Mockito.verify(contentStoreSpy, Mockito.never()).getReader(any(), any());
         }
 
-        static Stream<Arguments> headLinkRespond404WithoutContentstoreArguments() {
+        static Stream<Arguments> onLinkWithoutContent_respond404_withoutContentstore_arguments() {
             var problemDetailsResultMatcher =
                     ProblemDetailsMockMvcMatchers.problemDetails()
                             .withStatusCode(HttpStatus.NOT_FOUND)
@@ -258,14 +278,10 @@ public class LinkRestControllerTest {
         }
 
         @ParameterizedTest
-        @MethodSource("com.contentgrid.appserver.rest.entity.LinkRestControllerTest#path_etagHeaderName_arguments")
-        void testHeadLinkResponds304IfEtagUnchanged(String endpoint, String headerName) throws Exception {
+        @MethodSource("com.contentgrid.appserver.rest.entity.LinkRestControllerTest#path_linkSower_etagHeaderName_arguments")
+        void test_Responds304_IfEtagUnchanged(String endpoint, LinkSeeding linkSeeding, String headerName) throws Exception {
             var personUrl = createPerson();
-            if (endpoint.equals(SUMMARY_LINK_PATH)) {
-                seedSummary(personUrl);
-            } else {
-                seedPortrait(personUrl);
-            }
+            linkSeeding.seed(LinkRestControllerTest.this, personUrl);
 
             var etag = mockMvc.perform(get(personUrl + endpoint))
                     .andExpect(status().isOk())
@@ -283,7 +299,7 @@ public class LinkRestControllerTest {
     class GetLink {
 
         @Test
-        void testGetLink_onNonExistingLink_returns404EndpointNotFound() throws Exception {
+        void test_onNonExistingLink_returns404EndpointNotFound() throws Exception {
             var personUrl = createPerson();
 
             mockMvc.perform(get(personUrl + "/_links/does-not-exist/portrait"))
@@ -295,7 +311,7 @@ public class LinkRestControllerTest {
         }
 
         @Test
-        void testGetLinkOnNonExistingEntity() throws Exception {
+        void test_onNonExistingEntity_returns404EntityNotFound() throws Exception {
             mockMvc.perform(get("/persons/" + UUID.randomUUID() + PORTRAIT_LINK_PATH))
                     .andExpect(ProblemDetailsMockMvcMatchers.problemDetails()
                             .withStatusCode(HttpStatus.NOT_FOUND)
@@ -305,14 +321,11 @@ public class LinkRestControllerTest {
         }
 
         @ParameterizedTest
-        @MethodSource("path_contentType_contentBytes_arguments")
-        void testGetLink_success(String endpoint, String contentType, String contents) throws Exception {
+        @MethodSource("path_linkSower_contentType_contentBytes_arguments")
+        void test_success(String endpoint, LinkSeeding linkSeeding, String contentType, String contents) throws Exception {
             var personUrl = createPerson();
-            if (endpoint.equals(SUMMARY_LINK_PATH)) {
-                seedSummary(personUrl);
-            } else {
-                seedPortrait(personUrl);
-            }
+            linkSeeding.seed(LinkRestControllerTest.this, personUrl);
+
             mockMvc.perform(get(personUrl + endpoint))
                     .andExpect(status().isOk())
                     .andExpect(header().exists(HttpHeaders.ETAG))
@@ -321,8 +334,8 @@ public class LinkRestControllerTest {
         }
 
         @ParameterizedTest
-        @MethodSource("path_arguments")
-        void testGetLink_withoutContent_returns404ProblemDetails(String endpoint) throws Exception {
+        @MethodSource("path_linkSeeding_arguments")
+        void test_withoutContent_returns404ProblemDetails(String endpoint, LinkSeeding linkSeeding) throws Exception {
             var personUrl = createPerson();
             mockMvc.perform(get(personUrl + endpoint))
                     .andExpect(ProblemDetailsMockMvcMatchers.problemDetails()
@@ -332,14 +345,10 @@ public class LinkRestControllerTest {
         }
 
         @ParameterizedTest
-        @MethodSource("com.contentgrid.appserver.rest.entity.LinkRestControllerTest#path_etagHeaderName_arguments")
-        void testGetLink_withIfNoneMatchEtagHeaderAndCorrectEtag_returns304Unmodified(String endpoint, String etagHeaderName) throws Exception {
+        @MethodSource("com.contentgrid.appserver.rest.entity.LinkRestControllerTest#path_linkSower_etagHeaderName_arguments")
+        void test_withIfNoneMatchEtagHeaderAndCorrectEtag_returns304Unmodified(String endpoint, LinkSeeding linkSeeding, String etagHeaderName) throws Exception {
             var personUrl = createPerson();
-            if (endpoint.equals(SUMMARY_LINK_PATH)) {
-                seedSummary(personUrl);
-            } else {
-                seedPortrait(personUrl);
-            }
+            linkSeeding.seed(LinkRestControllerTest.this, personUrl);
 
             var etag = mockMvc.perform(get(personUrl + endpoint))
                     .andExpect(status().isOk())
@@ -352,14 +361,13 @@ public class LinkRestControllerTest {
         }
 
         @ParameterizedTest
-        @MethodSource("path_arguments")
-        void testGetLink_withIfMatchAndIncorrectEtag_returns412PreconditionFailedProblemDetails(String endpoint) throws Exception {
+        @MethodSource("path_linkSeeding_arguments")
+        void test_withIfMatchAndIncorrectEtag_returns412PreconditionFailedProblemDetails(
+                String endpoint,
+                LinkSeeding linkSeeding
+        ) throws Exception {
             var personUrl = createPerson();
-            if (endpoint.equals(SUMMARY_LINK_PATH)) {
-                seedSummary(personUrl);
-            } else {
-                seedPortrait(personUrl);
-            }
+            linkSeeding.seed(LinkRestControllerTest.this, personUrl);
 
             mockMvc.perform(get(personUrl + endpoint)
                             .header(HttpHeaders.IF_MATCH, "\"some-other-etag\""))
@@ -370,17 +378,25 @@ public class LinkRestControllerTest {
                     );
         }
 
-        static Stream<Arguments> path_contentType_contentBytes_arguments() {
+        static Stream<Arguments> path_linkSower_contentType_contentBytes_arguments() {
             return Stream.of(
-                    Arguments.argumentSet("getTextLink", SUMMARY_LINK_PATH,  "text/plain", "person summary"),
-                    Arguments.argumentSet("getContentLink", PORTRAIT_LINK_PATH, "image/png", "portrait data")
+                    Arguments.argumentSet("getTextLink",
+                            SUMMARY_LINK_PATH,
+                            (LinkSeeding) LinkRestControllerTest::seedSummary,
+                            "text/plain",
+                            "person summary"),
+                    Arguments.argumentSet("getContentLink",
+                            PORTRAIT_LINK_PATH,
+                            (LinkSeeding) LinkRestControllerTest::seedPortrait,
+                            "image/png",
+                            "portrait data")
             );
         }
 
-        static Stream<Arguments> path_arguments() {
+        static Stream<Arguments> path_linkSeeding_arguments() {
             return Stream.of(
-                    Arguments.argumentSet("getTextLink", SUMMARY_LINK_PATH),
-                    Arguments.argumentSet("getContentLink", PORTRAIT_LINK_PATH)
+                    Arguments.argumentSet("getTextLink", SUMMARY_LINK_PATH, (LinkSeeding) LinkRestControllerTest::seedSummary),
+                    Arguments.argumentSet("getContentLink", PORTRAIT_LINK_PATH, (LinkSeeding) LinkRestControllerTest::seedPortrait)
             );
         }
     }
@@ -388,170 +404,249 @@ public class LinkRestControllerTest {
     @Nested
     class UpdateLink {
 
-        @Test
-        void testSuccessfullyUpdateContentLink() throws Exception {
+        @ParameterizedTest
+        @MethodSource("withoutIfMatch_returns204NoContent_arguments")
+        void test_withoutIfMatch_returns204NoContent(
+                String endpoint,
+                Map<String, Object> headers,
+                byte[] content,
+                List<ResultMatcher> restExpectations,
+                LinkLookup linkLookup,
+                DomainExpectation domainExpectation
+        ) throws Exception {
             var personUrl = createPerson();
 
-            mockMvc.perform(put(personUrl + PORTRAIT_LINK_PATH)
-                            .contentType(MediaType.IMAGE_JPEG)
-                            .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"new.jpg\"")
-                            .content("new portrait data".getBytes(StandardCharsets.UTF_8)))
-                    .andExpect(status().isNoContent())
-                    .andExpect(header().exists(HttpHeaders.ETAG));
+            var requestBuilder = put(personUrl + endpoint);
+            for(Entry<String, Object> headerKeyValue : headers.entrySet()) {
+                requestBuilder.header(headerKeyValue.getKey(), headerKeyValue.getValue());
+            }
+            requestBuilder.content(content);
 
-            // Verify link content was updated
-            assertThat(findPortrait(personUrl)).get()
-                    .isInstanceOfSatisfying(ContentValue.class, contentValue -> {
-                        assertThat(contentValue.getContent().getFilename()).isEqualTo("new.jpg");
-                        assertThat(contentValue.getContent().getMimeType()).isEqualTo(MediaType.IMAGE_JPEG_VALUE);
-                        try {
-                            assertThat(contentValue.getContent().getInputStream()).hasContent("new portrait data");
-                        } catch (IOException e) {
-                            throw new RuntimeException(e);
-                        }
-                    });
+            mockMvc.perform(requestBuilder)
+                    .andExpectAll(restExpectations.toArray(new ResultMatcher[0]));
+
+            assertThat(linkLookup.find(LinkRestControllerTest.this, personUrl)).satisfies(domainExpectation);
         }
 
-        @Test
-        void testSuccessfullyUpdateTextLink() throws Exception {
-            var personUrl = createPerson();
-
-            mockMvc.perform(put(personUrl + SUMMARY_LINK_PATH)
-                            .contentType(MediaType.TEXT_PLAIN)
-                            .content("updated summary".getBytes(StandardCharsets.UTF_8)))
-                    .andExpect(status().isNoContent())
-                    .andExpect(header().exists(HttpHeaders.ETAG));
-
-            // Verify link value was updated
-            assertThat(findSummary(personUrl))
-                    .get()
-                    .isInstanceOfSatisfying(TextValue.class,
-                            textValue -> assertThat(textValue.getValue()).isEqualTo("updated summary"));
+        static Stream<Arguments> withoutIfMatch_returns204NoContent_arguments() {
+            return Stream.of(
+                    Arguments.argumentSet(
+                            "textLink",
+                            SUMMARY_LINK_PATH,
+                            Map.of(HttpHeaders.CONTENT_TYPE, MediaType.TEXT_PLAIN),
+                            "updated summary".getBytes(StandardCharsets.UTF_8),
+                            List.of(status().isNoContent(),
+                                    header().exists(HttpHeaders.ETAG)),
+                            (LinkLookup) LinkRestControllerTest::findSummary,
+                            (DomainExpectation) maybe -> assertThat(maybe).get()
+                                    .asInstanceOf(InstanceOfAssertFactories.type(TextValue.class))
+                                    .satisfies(text -> assertThat(text.getValue()).isEqualTo("updated summary"))),
+                    Arguments.argumentSet(
+                            "contentLink",
+                            PORTRAIT_LINK_PATH,
+                            Map.of(HttpHeaders.CONTENT_TYPE, MediaType.IMAGE_JPEG,
+                                    HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"new.jpg\""),
+                            "new portrait data".getBytes(StandardCharsets.UTF_8),
+                            List.of(status().isNoContent(),
+                                    header().exists(HttpHeaders.ETAG)),
+                            (LinkLookup) LinkRestControllerTest::findPortrait,
+                            (DomainExpectation) maybe -> assertThat(maybe).get()
+                                    .asInstanceOf(InstanceOfAssertFactories.type(ContentValue.class))
+                                    .satisfies(contentValue -> {
+                                        assertThat(contentValue.getContent().getFilename()).isEqualTo("new.jpg");
+                                        assertThat(contentValue.getContent().getMimeType()).isEqualTo(MediaType.IMAGE_JPEG_VALUE);
+                                        assertThat(contentValue.getContent().getInputStream()).hasContent("new portrait data");
+                                    }))
+            );
         }
 
-        @Test
-        void testSuccessfullyUpdateContentLinkWithoutRequestBody() throws Exception {
+        @ParameterizedTest
+        @MethodSource("withoutRequestBody_returns204NoContent_arguments")
+        void test_withoutRequestBody_returns204NoContent(
+                String endpoint,
+                Map<String, Object> headers,
+                List<ResultMatcher> restExpectations,
+                LinkLookup linkLookup,
+                DomainExpectation domainExpectation
+        ) throws Exception {
             var personUrl = createPerson();
+            var requestBuilder = put(personUrl + endpoint);
+            for(Entry<String, Object> headerKeyValue : headers.entrySet()) {
+                requestBuilder.header(headerKeyValue.getKey(), headerKeyValue.getValue());
+            }
 
-            mockMvc.perform(put(personUrl + PORTRAIT_LINK_PATH)
-                            .contentType(MediaType.IMAGE_JPEG)
-                            .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"new.jpg\""))
-                    .andExpect(status().isNoContent())
-                    .andExpect(header().exists(HttpHeaders.ETAG));
+            mockMvc.perform(requestBuilder)
+                    .andExpectAll(restExpectations.toArray(new ResultMatcher[0]));
 
-            // Verify link content was updated
-            assertThat(findPortrait(personUrl)).get()
-                    .isInstanceOfSatisfying(ContentValue.class, contentValue -> {
-                            assertThat(contentValue.getContent().getFilename()).isEqualTo("new.jpg");
-                            assertThat(contentValue.getContent().getMimeType()).isEqualTo(MediaType.IMAGE_JPEG_VALUE);
-                        try {
-                            assertThat(contentValue.getContent().getInputStream()).hasSameContentAs(ByteArrayInputStream.nullInputStream());
-                        } catch (IOException e) {
-                            throw new RuntimeException(e);
-                        }
-                    });
+            assertThat(linkLookup.find(LinkRestControllerTest.this, personUrl)).satisfies(domainExpectation);
         }
 
-        @Test
-        void testSuccessfullyUpdateTextLinkWithoutRequestBody() throws Exception {
-            var personUrl = createPerson();
-
-            mockMvc.perform(put(personUrl + SUMMARY_LINK_PATH)
-                            .contentType(MediaType.TEXT_PLAIN))
-                    .andExpect(status().isNoContent());
-
-            // Verify link value was updated
-            assertThat(findSummary(personUrl)).isEmpty();
+        static Stream<Arguments> withoutRequestBody_returns204NoContent_arguments() {
+            return Stream.of(
+                    Arguments.argumentSet(
+                            "textLink",
+                            SUMMARY_LINK_PATH,
+                            Map.of(HttpHeaders.CONTENT_TYPE, MediaType.TEXT_PLAIN),
+                            List.of(status().isNoContent()),
+                            (LinkLookup) LinkRestControllerTest::findSummary,
+                            (DomainExpectation) maybe -> assertThat(maybe).isEmpty()),
+                    Arguments.argumentSet(
+                            "contentLink",
+                            PORTRAIT_LINK_PATH,
+                            Map.of(HttpHeaders.CONTENT_TYPE, MediaType.IMAGE_JPEG,
+                                    HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"new.jpg\""),
+                            List.of(status().isNoContent(),
+                                    header().exists(HttpHeaders.ETAG)),
+                            (LinkLookup) LinkRestControllerTest::findPortrait,
+                            (DomainExpectation) maybe -> assertThat(maybe).get()
+                                    .asInstanceOf(InstanceOfAssertFactories.type(ContentValue.class))
+                                    .satisfies(contentValue -> {
+                                        assertThat(contentValue.getContent().getFilename()).isEqualTo("new.jpg");
+                                        assertThat(contentValue.getContent().getMimeType()).isEqualTo(MediaType.IMAGE_JPEG_VALUE);
+                                        assertThat(contentValue.getContent().getInputStream()).hasSameContentAs(ByteArrayInputStream.nullInputStream());
+                                    }))
+            );
         }
 
-        @Test
-        void testUpdateTextLinkWithIfMatch() throws Exception {
+        @ParameterizedTest
+        @MethodSource("withIfMatchAndCorrectEtag_returns204NoContent_arguments")
+        void test_withIfMatchAndCorrectEtag_returns204NoContent(
+                String endpoint,
+                Map<String, Object> headers,
+                byte[] initialContent,
+                byte[] updatedContent,
+                LinkLookup linkLookup,
+                DomainExpectation domainExpectation
+        ) throws Exception {
             var personUrl = createPerson();
-
-            var etag = mockMvc.perform(put(personUrl + SUMMARY_LINK_PATH)
-                            .contentType(MediaType.TEXT_PLAIN)
-                            .content("first summary"))
+            var requestBuilder = put(personUrl + endpoint)
+                    .content(initialContent);
+            for (Entry<String, Object> header : headers.entrySet()) {
+                requestBuilder.header(header.getKey(), header.getValue());
+            }
+            var etag = mockMvc.perform(requestBuilder)
                     .andExpect(status().isNoContent())
                     .andReturn()
                     .getResponse()
                     .getHeader(HttpHeaders.ETAG);
 
-            // The version changes along with the stored text
-            var newEtag = mockMvc.perform(put(personUrl + SUMMARY_LINK_PATH)
-                            .header(HttpHeaders.IF_MATCH, etag)
-                            .contentType(MediaType.TEXT_PLAIN)
-                            .content("second summary"))
+            requestBuilder = put(personUrl + endpoint)
+                    .header(HttpHeaders.IF_MATCH, etag)
+                    .content(updatedContent);
+            for (Entry<String, Object> header : headers.entrySet()) {
+                requestBuilder.header(header.getKey(), header.getValue());
+            }
+            var newEtag = mockMvc.perform(requestBuilder)
                     .andExpect(status().isNoContent())
                     .andReturn()
                     .getResponse()
                     .getHeader(HttpHeaders.ETAG);
             assertThat(newEtag).isNotEqualTo(etag);
 
-            // The old version no longer matches
-            mockMvc.perform(put(personUrl + SUMMARY_LINK_PATH)
-                            .header(HttpHeaders.IF_MATCH, etag)
-                            .contentType(MediaType.TEXT_PLAIN)
-                            .content("third summary"))
-                    .andExpect(ProblemDetailsMockMvcMatchers.problemDetails()
-                            .withStatusCode(HttpStatus.PRECONDITION_FAILED)
-                            .withType("https://contentgrid.cloud/problems/unsatisfied-version")
-                            .withTitle("Object has changed")
-                    );
-
-            assertThat(findSummary(personUrl))
-                    .get()
-                    .isInstanceOfSatisfying(TextValue.class,
-                            textValue -> assertThat(textValue.getValue()).isEqualTo("second summary"));
+            assertThat(linkLookup.find(LinkRestControllerTest.this, personUrl)).satisfies(domainExpectation);
         }
 
-        @Test
-        void testUpdateContentLinkWithCorrectIfMatch() throws Exception {
-            var personUrl = createPerson();
-            seedPortrait(personUrl);
+        static Stream<Arguments> withIfMatchAndCorrectEtag_returns204NoContent_arguments() {
+            return Stream.of(
+                    Arguments.argumentSet(
+                            "textLink",
+                            SUMMARY_LINK_PATH,
+                            Map.of(HttpHeaders.CONTENT_TYPE, MediaType.TEXT_PLAIN),
+                            "first summary".getBytes(StandardCharsets.UTF_8),
+                            "second summary".getBytes(StandardCharsets.UTF_8),
+                            (LinkLookup) LinkRestControllerTest::findSummary,
+                            (DomainExpectation) maybe -> assertThat(maybe).get()
+                                    .asInstanceOf(InstanceOfAssertFactories.type(TextValue.class))
+                                    .satisfies(text -> assertThat(text.getValue()).isEqualTo("second summary"))
+                    ),
+                    Arguments.argumentSet(
+                            "contentLink",
+                            PORTRAIT_LINK_PATH,
+                            Map.of(HttpHeaders.CONTENT_TYPE, MediaType.IMAGE_JPEG,
+                                    HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"new.jpg\""),
+                            "portrait data".getBytes(StandardCharsets.UTF_8),
+                            "new portrait data".getBytes(StandardCharsets.UTF_8),
+                            (LinkLookup) LinkRestControllerTest::findPortrait,
+                            (DomainExpectation) maybe -> assertThat(maybe).get()
+                                    .asInstanceOf(InstanceOfAssertFactories.type(ContentValue.class))
+                                    .satisfies(contentValue -> {
+                                        assertThat(contentValue.getContent().getFilename()).isEqualTo("new.jpg");
+                                        assertThat(contentValue.getContent().getMimeType()).isEqualTo(MediaType.IMAGE_JPEG_VALUE);
+                                        assertThat(contentValue.getContent().getInputStream()).hasSameContentAs(new ByteArrayInputStream("new portrait data".getBytes(StandardCharsets.UTF_8)));
+                                    })
+                    )
+            );
+        }
 
-            var etag = mockMvc.perform(get(personUrl + PORTRAIT_LINK_PATH))
-                    .andExpect(status().isOk())
+        @ParameterizedTest
+        @MethodSource("withIfMatchAndIncorrectEtag_returns412PreconditionFailed_withUnsatisfiedVersionProblemDetails_arguments")
+        void test_withIfMatchAndIncorrectEtag_returns412PreconditionFailed_withUnsatisfiedVersionProblemDetails(
+                String endpoint,
+                Map<String, Object> headers,
+                byte[] intialContent,
+                LinkLookup linkLookup,
+                DomainExpectation domainExpectation
+        ) throws Exception {
+            var personUrl = createPerson();
+
+            var requestBuilder = put(personUrl + endpoint)
+                    .content(intialContent);
+            for (Entry<String, Object> header : headers.entrySet()) {
+                requestBuilder.header(header.getKey(), header.getValue());
+            }
+            var etag = mockMvc.perform(requestBuilder)
+                    .andExpect(status().isNoContent())
                     .andReturn()
                     .getResponse()
                     .getHeader(HttpHeaders.ETAG);
 
-            mockMvc.perform(put(personUrl + PORTRAIT_LINK_PATH)
-                            .header(HttpHeaders.IF_MATCH, etag)
-                            .contentType(MediaType.IMAGE_JPEG)
-                            .content("new portrait data".getBytes(StandardCharsets.UTF_8)))
-                    .andExpect(status().isNoContent());
-
-            // Verify link content was updated
-            assertThat(findPortrait(personUrl)).get()
-                    .isInstanceOfSatisfying(ContentValue.class, contentValue -> {
-                            assertThat(contentValue.getContent().getMimeType()).isEqualTo(MediaType.IMAGE_JPEG_VALUE);
-                    });
-        }
-
-        @Test
-        void testUpdateContentLinkWithIncorrectIfMatch() throws Exception {
-            var personUrl = createPerson();
-            seedPortrait(personUrl);
-
-            mockMvc.perform(put(personUrl + PORTRAIT_LINK_PATH)
-                            .header(HttpHeaders.IF_MATCH, "\"some-other-etag\"")
-                            .contentType(MediaType.IMAGE_JPEG)
-                            .content("new portrait data".getBytes(StandardCharsets.UTF_8)))
+            requestBuilder = put(personUrl + endpoint)
+                    .header(HttpHeaders.IF_MATCH, "\"ETAG_SHOULD_NOT_MATCH\"")
+                    .content(intialContent);
+            for (Entry<String, Object> header : headers.entrySet()) {
+                requestBuilder.header(header.getKey(), header.getValue());
+            }
+            mockMvc.perform(requestBuilder)
                     .andExpect(ProblemDetailsMockMvcMatchers.problemDetails()
                             .withStatusCode(HttpStatus.PRECONDITION_FAILED)
                             .withType("https://contentgrid.cloud/problems/unsatisfied-version")
                             .withTitle("Object has changed")
                     );
 
-            // Verify link content was not changed
-            assertThat(findPortrait(personUrl)).get().isInstanceOfSatisfying(ContentValue.class, contentValue -> {
-                assertThat(contentValue.getContent().getFilename()).isEqualTo("portrait.png");
-                assertThat(contentValue.getContent().getMimeType()).isEqualTo("image/png");
-            });
+            assertThat(linkLookup.find(LinkRestControllerTest.this, personUrl)).satisfies(domainExpectation);
+
+        }
+
+        static Stream<Arguments> withIfMatchAndIncorrectEtag_returns412PreconditionFailed_withUnsatisfiedVersionProblemDetails_arguments() {
+            return Stream.of(
+                    Arguments.argumentSet("textLink",
+                            SUMMARY_LINK_PATH,
+                            Map.of(HttpHeaders.CONTENT_TYPE, MediaType.TEXT_PLAIN),
+                            "first summary".getBytes(StandardCharsets.UTF_8),
+                            (LinkLookup) LinkRestControllerTest::findSummary,
+                            (DomainExpectation) maybe -> assertThat(maybe).get()
+                                    .asInstanceOf(InstanceOfAssertFactories.type(TextValue.class))
+                                    .satisfies(text -> assertThat(text.getValue()).isEqualTo("first summary"))
+                    ),
+                    Arguments.argumentSet("contentLink",
+                            PORTRAIT_LINK_PATH,
+                            Map.of(HttpHeaders.CONTENT_TYPE, MediaType.IMAGE_JPEG,
+                                    HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"new.jpg\""),
+                            "portrait data".getBytes(StandardCharsets.UTF_8),
+                            (LinkLookup) LinkRestControllerTest::findPortrait,
+                            (DomainExpectation) maybe -> assertThat(maybe).get()
+                                    .asInstanceOf(InstanceOfAssertFactories.type(ContentValue.class))
+                                    .satisfies(contentValue -> {
+                                        assertThat(contentValue.getContent().getFilename()).isEqualTo("new.jpg");
+                                        assertThat(contentValue.getContent().getMimeType()).isEqualTo(MediaType.IMAGE_JPEG_VALUE);
+                                        assertThat(contentValue.getContent().getInputStream()).hasSameContentAs(new ByteArrayInputStream("portrait data".getBytes(StandardCharsets.UTF_8)));
+                                    })
+                    )
+            );
         }
 
         @Test
-        void testUpdateTextLinkWithUnsupportedContentType() throws Exception {
+        void test_onTextLink_withUnsupportedContentType_returns415UnsupportedMediaType() throws Exception {
             var personUrl = createPerson();
 
             mockMvc.perform(put(personUrl + SUMMARY_LINK_PATH)
@@ -564,7 +659,7 @@ public class LinkRestControllerTest {
         }
 
         @Test
-        void testUpdateNonExistingLink() throws Exception {
+        void test_onNonExistingLink_returns404NotFound_withEndpointNotFoundProblemDetails() throws Exception {
             var personUrl = createPerson();
 
             mockMvc.perform(put(personUrl + "/_links/does-not-exist/portrait")
@@ -578,7 +673,7 @@ public class LinkRestControllerTest {
         }
 
         @Test
-        void testUpdateLinkOnNonExistingEntity() throws Exception {
+        void test_onNonExistingEntity_returns404NotFound_withEntityNotFoundProblemDetails() throws Exception {
             mockMvc.perform(put("/persons/" + UUID.randomUUID() + PORTRAIT_LINK_PATH)
                             .contentType(MediaType.IMAGE_JPEG)
                             .content("new portrait data".getBytes(StandardCharsets.UTF_8)))
@@ -589,35 +684,20 @@ public class LinkRestControllerTest {
                     );
         }
 
-        @Test
-        void testUpdateContentLinkPutPartialNotSupported() throws Exception {
+        @ParameterizedTest
+        @MethodSource("partialPutNotSupported_returns400BadRequest_withForbiddenHeaderProblemDetails_arguments")
+        void test_partialPutNotSupported_returns400BadRequest_withForbiddenHeaderProblemDetails(
+                String endpoint,
+                Map<String, Object> headers,
+                byte[] initialContent
+        ) throws Exception {
             var personUrl = createPerson();
-            seedPortrait(personUrl);
-
-            mockMvc.perform(
-                            put(personUrl + PORTRAIT_LINK_PATH)
-                                    .contentType(PORTRAIT_CONTENT_FILE.getContentType())
-                                    .header(HttpHeaders.CONTENT_RANGE, "bytes 0-3")
-                                    .content("updated"))
-                    .andExpect(ProblemDetailsMockMvcMatchers.problemDetails()
-                            .withStatusCode(HttpStatus.BAD_REQUEST)
-                            .withType("https://contentgrid.cloud/problems/invalid-request/forbidden-header")
-                            .withTitle("Forbidden request header")
-                            .withDetail("Request header 'Content-Range' is not allowed")
-                            .withField("header", "Content-Range")
-                    );
-            Mockito.verify(contentStoreSpy, Mockito.atMostOnce()).writeContent(any()); // Allow one write to seed, but no more
-        }
-
-        @Test
-        void testUpdateTextLinkPutPartialNotSupported() throws Exception {
-            var personUrl = createPerson();
-
-            mockMvc.perform(
-                    put(personUrl + SUMMARY_LINK_PATH)
-                            .contentType(MediaType.TEXT_PLAIN)
-                            .header(HttpHeaders.CONTENT_RANGE, "bytes 0-3")
-                            .content("\"updated summary\""))
+            var requestBuilder = put(personUrl + endpoint)
+                    .content(initialContent);
+            for (Entry<String,Object> header : headers.entrySet()) {
+                requestBuilder.header(header.getKey(), header.getValue());
+            }
+            mockMvc.perform(requestBuilder)
                     .andExpect(ProblemDetailsMockMvcMatchers.problemDetails()
                             .withStatusCode(HttpStatus.BAD_REQUEST)
                             .withType("https://contentgrid.cloud/problems/invalid-request/forbidden-header")
@@ -627,37 +707,109 @@ public class LinkRestControllerTest {
                     );
             Mockito.verifyNoInteractions(contentStoreSpy);
         }
+
+        static Stream<Arguments> partialPutNotSupported_returns400BadRequest_withForbiddenHeaderProblemDetails_arguments() {
+            return Stream.of(
+                    Arguments.argumentSet("textLink",
+                            SUMMARY_LINK_PATH,
+                            Map.of(HttpHeaders.CONTENT_TYPE, MediaType.TEXT_PLAIN,
+                                    HttpHeaders.CONTENT_RANGE, "bytes 0-3"),
+                            "first summary".getBytes(StandardCharsets.UTF_8)
+                    ),
+                    Arguments.argumentSet("contentLink",
+                            PORTRAIT_LINK_PATH,
+                            Map.of(HttpHeaders.CONTENT_TYPE, MediaType.IMAGE_JPEG,
+                                    HttpHeaders.CONTENT_RANGE, "bytes 0-3"),
+                            "portrait data".getBytes(StandardCharsets.UTF_8)
+                    )
+            );
+        }
     }
 
     @Nested
     class DeleteLink {
 
-        @Test
-        void testSuccessfullyDeleteContentLink() throws Exception {
+        @ParameterizedTest
+        @MethodSource("withoutIfMatch_success_returns204NoContent_arguments")
+        void test_withoutIfMatch_success_returns204NoContent(
+                String endpoint,
+                LinkSeeding linkSeeding,
+                LinkLookup linkLookup
+        ) throws Exception {
             var personUrl = createPerson();
-            seedPortrait(personUrl);
+            linkSeeding.seed(LinkRestControllerTest.this, personUrl);
 
-            mockMvc.perform(delete(personUrl + PORTRAIT_LINK_PATH))
+            mockMvc.perform(delete(personUrl + endpoint))
                     .andExpect(status().isNoContent());
-
-            // Verify link content was cleared
-            assertThat(findPortrait(personUrl)).isEmpty();
+            assertThat(linkLookup.find(LinkRestControllerTest.this, personUrl)).isEmpty();
         }
 
-        @Test
-        void testSuccessfullyDeleteTextLink() throws Exception {
-            var personUrl = createPerson();
-            seedSummary(personUrl);
-
-            mockMvc.perform(delete(personUrl + SUMMARY_LINK_PATH))
-                    .andExpect(status().isNoContent());
-
-            // Verify link value was cleared
-            assertThat(findSummary(personUrl)).isEmpty();
+        static Stream<Arguments> withoutIfMatch_success_returns204NoContent_arguments() {
+            return Stream.of(
+                    Arguments.argumentSet("textLink",
+                            SUMMARY_LINK_PATH,
+                            (LinkSeeding) LinkRestControllerTest::seedSummary,
+                            (LinkLookup) LinkRestControllerTest::findSummary
+                    ),
+                    Arguments.argumentSet("contentLink",
+                            PORTRAIT_LINK_PATH,
+                            (LinkSeeding) LinkRestControllerTest::seedPortrait,
+                            (LinkLookup) LinkRestControllerTest::findPortrait
+                    )
+            );
         }
 
+        @ParameterizedTest
+        @MethodSource("withIfMatchAndIncorrectEtag_returns412PreconditionFailed_withUnsatisfiedVersionProblemDetails_arguments")
+        void test_withIfMatchAndIncorrectEtag_returns412PreconditionFailed_withUnsatisfiedVersionProblemDetails(
+                String endpoint,
+                LinkSeeding linkSeeding,
+                LinkLookup linkLookup,
+                DomainExpectation domainExpectation
+        ) throws Exception {
+            var personUrl = createPerson();
+            linkSeeding.seed(LinkRestControllerTest.this, personUrl);
+
+            mockMvc.perform(delete(personUrl + endpoint)
+                            .header(HttpHeaders.IF_MATCH, "\"some-other-etag\""))
+                    .andExpect(ProblemDetailsMockMvcMatchers.problemDetails()
+                            .withStatusCode(HttpStatus.PRECONDITION_FAILED)
+                            .withType("https://contentgrid.cloud/problems/unsatisfied-version")
+                            .withTitle("Object has changed")
+                    );
+
+            assertThat(linkLookup.find(LinkRestControllerTest.this, personUrl)).satisfies(domainExpectation);
+        }
+
+        static Stream<Arguments> withIfMatchAndIncorrectEtag_returns412PreconditionFailed_withUnsatisfiedVersionProblemDetails_arguments() {
+            return Stream.of(
+                    Arguments.argumentSet("textLink",
+                            SUMMARY_LINK_PATH,
+                            (LinkSeeding) LinkRestControllerTest::seedSummary,
+                            (LinkLookup) LinkRestControllerTest::findSummary,
+                            (DomainExpectation) maybe -> assertThat(maybe).get()
+                                    .asInstanceOf(InstanceOfAssertFactories.type(TextValue.class))
+                                    .satisfies(textValue -> assertThat(textValue.getValue().getBytes()).isEqualTo(SUMMARY_BYTES))
+                    ),
+                    Arguments.argumentSet("contentLink",
+                            PORTRAIT_LINK_PATH,
+                            (LinkSeeding) LinkRestControllerTest::seedPortrait,
+                            (LinkLookup) LinkRestControllerTest::findPortrait,
+                            (DomainExpectation) maybe -> assertThat(maybe).get()
+                                    .asInstanceOf(InstanceOfAssertFactories.type(ContentValue.class))
+                                    .satisfies(contentValue -> {
+                                        assertThat(contentValue.getContent().getFilename()).isEqualTo("portrait.png");
+                                        assertThat(contentValue.getContent().getMimeType()).isEqualTo("image/png");
+                                        assertThat(contentValue.getContent().getInputStream()).hasBinaryContent(PORTRAIT_CONTENT_BYTES);
+                                    })
+
+                    )
+            );
+        }
+
+
         @Test
-        void testDeleteNonExistingLink() throws Exception {
+        void test_onNonExistingLink_returns404NotFound_withEndpointNotFoundProblemDetails() throws Exception {
             var personUrl = createPerson();
 
             mockMvc.perform(delete(personUrl + "/_links/does-not-exist/portrait"))
@@ -669,27 +821,7 @@ public class LinkRestControllerTest {
         }
 
         @Test
-        void testDeleteLinkWithIncorrectIfMatch() throws Exception {
-            var personUrl = createPerson();
-            seedPortrait(personUrl);
-
-            mockMvc.perform(delete(personUrl + PORTRAIT_LINK_PATH)
-                            .header(HttpHeaders.IF_MATCH, "\"some-other-etag\""))
-                    .andExpect(ProblemDetailsMockMvcMatchers.problemDetails()
-                            .withStatusCode(HttpStatus.PRECONDITION_FAILED)
-                            .withType("https://contentgrid.cloud/problems/unsatisfied-version")
-                            .withTitle("Object has changed")
-                    );
-
-            // Verify link content still exists
-            assertThat(findPortrait(personUrl)).get().isInstanceOfSatisfying(ContentValue.class, contentValue -> {
-                assertThat(contentValue.getContent().getFilename()).isEqualTo("portrait.png");
-                assertThat(contentValue.getContent().getMimeType()).isEqualTo("image/png");
-            });
-        }
-
-        @Test
-        void testDeleteLinkOnNonExistingEntity() throws Exception {
+        void test_onNonExistingEntity_returns404NotFound_withEntityNotFoundProblemDetails() throws Exception {
             mockMvc.perform(delete("/persons/" + UUID.randomUUID() + PORTRAIT_LINK_PATH))
                     .andExpect(ProblemDetailsMockMvcMatchers.problemDetails()
                             .withStatusCode(HttpStatus.NOT_FOUND)
