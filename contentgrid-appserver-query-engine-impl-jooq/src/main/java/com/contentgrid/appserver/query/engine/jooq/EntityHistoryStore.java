@@ -36,7 +36,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Stream;
 import lombok.NonNull;
@@ -70,13 +69,15 @@ public class EntityHistoryStore {
      */
     static final int POSTGRES_IDENTIFIER_MAX_LENGTH = 63;
 
-    static final ColumnName ENTITY_ID_COLUMN = ColumnName.of("entity_id");
-    static final ColumnName REVISION_NUMBER_COLUMN = ColumnName.of("revision_number");
-    static final ColumnName LABEL_COLUMN = ColumnName.of("label");
-    static final ColumnName CREATED_AT_COLUMN = ColumnName.of("created_at");
+    /**
+     * Prefix of the revision metadata columns that the history table adds to a copy of the current row. An opted-in
+     * entity may not use it for any of its own physical columns.
+     */
+    static final String RESERVED_COLUMN_PREFIX = "_revision_";
 
-    static final Set<ColumnName> RESERVED_COLUMNS = Set.of(
-            ENTITY_ID_COLUMN, REVISION_NUMBER_COLUMN, LABEL_COLUMN, CREATED_AT_COLUMN);
+    static final ColumnName REVISION_NUMBER_COLUMN = ColumnName.of(RESERVED_COLUMN_PREFIX + "number");
+    static final ColumnName REVISION_LABEL_COLUMN = ColumnName.of(RESERVED_COLUMN_PREFIX + "label");
+    static final ColumnName REVISION_CREATED_AT_COLUMN = ColumnName.of(RESERVED_COLUMN_PREFIX + "created_at");
 
     static final String CREATED_LABEL = "Created";
     static final String BASELINE_LABEL = "Baseline";
@@ -85,7 +86,7 @@ public class EntityHistoryStore {
     static final String DOCUMENT_UPDATED_LABEL = "Document updated";
 
     // A foreign key creates no index, and constraint names only have to be unique inside their own table
-    private static final String ENTITY_ID_FOREIGN_KEY_CONSTRAINT = "entity_id_fkey";
+    private static final String FOREIGN_KEY_CONSTRAINT_SUFFIX = "_fkey";
 
     private static final TableName CURRENT_ITEM_ALIAS = TableName.of("current_item");
     private static final TableName HISTORY_ITEM_ALIAS = TableName.of("history_item");
@@ -100,19 +101,22 @@ public class EntityHistoryStore {
 
     /**
      * The layout of the history table of one versioned entity.
+     * <p>
+     * The history key column reuses the physical primary-key column name of the current table, so the history primary
+     * key is that column together with the revision number and the foreign key references the current primary key.
      */
     record HistoryTable(
             Table<?> table,
-            Field<UUID> entityId,
+            Field<UUID> primaryKey,
             Field<Long> revisionNumber,
-            Field<String> label,
-            Field<Instant> createdAt,
+            Field<String> revisionLabel,
+            Field<Instant> revisionCreatedAt,
             List<Field<?>> snapshotFields
     ) {
 
         Field<?>[] insertFields() {
             return Stream.concat(
-                    Stream.of(entityId, revisionNumber, label, createdAt),
+                    Stream.of(primaryKey, revisionNumber, revisionLabel, revisionCreatedAt),
                     snapshotFields.stream()
             ).toArray(Field[]::new);
         }
@@ -122,16 +126,37 @@ public class EntityHistoryStore {
         if (!entity.isVersioningEnabled()) {
             throw new IllegalArgumentException("Entity %s does not have versioning enabled".formatted(entity.getName()));
         }
+        validateRevisionColumnPrefix(entity);
         var tableName = historyTableName(entity);
+        var primaryKeyColumn = entity.getPrimaryKey().getColumn();
         var snapshotFields = snapshotFields(entity);
         return new HistoryTable(
                 DSL.table(DSL.name(tableName)),
-                DSL.field(DSL.name(ENTITY_ID_COLUMN.getValue()), SQLDataType.UUID),
+                DSL.field(DSL.name(primaryKeyColumn.getValue()), SQLDataType.UUID),
                 DSL.field(DSL.name(REVISION_NUMBER_COLUMN.getValue()), SQLDataType.BIGINT),
-                DSL.field(DSL.name(LABEL_COLUMN.getValue()), SQLDataType.CLOB),
-                DSL.field(DSL.name(CREATED_AT_COLUMN.getValue()), SQLDataType.INSTANT),
+                DSL.field(DSL.name(REVISION_LABEL_COLUMN.getValue()), SQLDataType.CLOB),
+                DSL.field(DSL.name(REVISION_CREATED_AT_COLUMN.getValue()), SQLDataType.INSTANT),
                 snapshotFields
         );
+    }
+
+    /**
+     * Rejects a versioned entity that uses the revision prefix for one of its own physical columns.
+     * <p>
+     * The history table adds the revision metadata columns next to a copy of the current columns, so a model column
+     * with that prefix would make the projection ambiguous. Every model-supplied physical column is checked, including
+     * nested attributes and the ETag, before any DDL is executed or a lookup is resolved.
+     */
+    private static void validateRevisionColumnPrefix(@NonNull Entity entity) {
+        entity.getAllAttributes().stream()
+                .flatMap(attribute -> attribute.getColumns().stream())
+                .filter(column -> column.getValue().startsWith(RESERVED_COLUMN_PREFIX))
+                .findFirst()
+                .ifPresent(column -> {
+                    throw new InvalidArgumentModelException(
+                            "Column '%s' of entity %s uses the prefix %s that is reserved for the revision columns of a versioned entity; rename the column to enable versioning"
+                                    .formatted(column, entity.getName(), RESERVED_COLUMN_PREFIX));
+                });
     }
 
     private static String historyTableName(@NonNull Entity entity) {
@@ -146,7 +171,7 @@ public class EntityHistoryStore {
     }
 
     private static List<Field<?>> snapshotFields(@NonNull Entity entity) {
-        var snapshotFields = entity.nestedAttributes()
+        return entity.nestedAttributes()
                 .flatMap(entry -> switch (entry.getAttribute()) {
                     // The ETag is not part of a revision; revisions are numbered separately
                     case SimpleAttribute simpleAttribute when simpleAttribute.hasFlag(ETagFlag.class) ->
@@ -158,16 +183,6 @@ public class EntityHistoryStore {
                     case CompositeAttribute ignored -> Stream.empty();
                 })
                 .toList();
-
-        for (var field : snapshotFields) {
-            var columnName = ColumnName.of(field.getName());
-            if (RESERVED_COLUMNS.contains(columnName)) {
-                throw new InvalidArgumentModelException(
-                        "Column '%s' of entity %s collides with the reserved history column of the same name; rename the column to enable versioning"
-                                .formatted(columnName, entity.getName()));
-            }
-        }
-        return snapshotFields;
     }
 
     /**
@@ -240,7 +255,7 @@ public class EntityHistoryStore {
             @NonNull HistoryTable history) {
         var historyTable = JOOQUtils.resolveTable(TableName.of(history.table().getName()), HISTORY_ITEM_ALIAS);
         var currentTable = JOOQUtils.resolveTable(entity, CURRENT_ITEM_ALIAS);
-        var revisionEntityId = qualified(history.entityId());
+        var revisionPrimaryKey = qualified(history.primaryKey());
 
         // The versioning opt-in is rejected for relation endpoints, so a read predicate cannot traverse relations,
         // and binding it to a separate alias for each side cannot generate colliding join aliases.
@@ -252,8 +267,8 @@ public class EntityHistoryStore {
         return resolver.resolve(application)
                 .select(revisionFields(entity, history))
                 .from(historyTable)
-                .join(currentTable).on(JOOQUtils.resolvePrimaryKey(CURRENT_ITEM_ALIAS, entity).eq(revisionEntityId))
-                .where(revisionEntityId.eq(entityId.getValue()))
+                .join(currentTable).on(JOOQUtils.resolvePrimaryKey(CURRENT_ITEM_ALIAS, entity).eq(revisionPrimaryKey))
+                .where(revisionPrimaryKey.eq(entityId.getValue()))
                 .and(currentReadCheck)
                 .and(historicalReadCheck);
     }
@@ -261,17 +276,18 @@ public class EntityHistoryStore {
     /**
      * The typed projection of a revision, qualified with the alias of the history table.
      * <p>
-     * The history table has no column for the entity id and no ETag column: the entity id is read from the
-     * {@code entity_id} column, and a revision has no version. There is no fallback to current columns.
+     * The history table has no separate column for the entity id and no ETag column: the entity id is read from the
+     * column that reuses the physical primary-key name, and a revision has no version. There is no fallback to current
+     * columns.
      */
     private static Field<?>[] revisionFields(@NonNull Entity entity, @NonNull HistoryTable history) {
         var primaryKeyName = entity.getPrimaryKey().getColumn().getValue();
         return Stream.concat(
                 Stream.<Field<?>>of(
                         qualified(history.revisionNumber()),
-                        qualified(history.label()),
-                        qualified(history.createdAt()),
-                        qualified(history.entityId()).as(primaryKeyName)
+                        qualified(history.revisionLabel()),
+                        qualified(history.revisionCreatedAt()),
+                        qualified(history.primaryKey()).as(primaryKeyName)
                 ),
                 history.snapshotFields().stream().map(EntityHistoryStore::qualified)
         ).toArray(Field[]::new);
@@ -281,8 +297,8 @@ public class EntityHistoryStore {
         return new EntityRevisionData(
                 EntityDataMapper.from(entity, row),
                 ((Number) row.get(REVISION_NUMBER_COLUMN.getValue())).longValue(),
-                (String) row.get(LABEL_COLUMN.getValue()),
-                (Instant) row.get(CREATED_AT_COLUMN.getValue())
+                (String) row.get(REVISION_LABEL_COLUMN.getValue()),
+                (Instant) row.get(REVISION_CREATED_AT_COLUMN.getValue())
         );
     }
 
@@ -292,12 +308,13 @@ public class EntityHistoryStore {
 
     void createHistoryTable(@NonNull Application application, @NonNull Entity entity) {
         var history = historyTable(entity);
+        var primaryKeyColumn = entity.getPrimaryKey().getColumn().getValue();
         var step = resolver.resolve(application)
                 .createTableIfNotExists(history.table())
-                .column(history.entityId(), notNull(history.entityId()))
+                .column(history.primaryKey(), notNull(history.primaryKey()))
                 .column(history.revisionNumber(), notNull(history.revisionNumber()))
-                .column(history.label(), notNull(history.label()))
-                .column(history.createdAt(), notNull(history.createdAt()));
+                .column(history.revisionLabel(), notNull(history.revisionLabel()))
+                .column(history.revisionCreatedAt(), notNull(history.revisionCreatedAt()));
         for (var field : history.snapshotFields()) {
             // A snapshot copies whatever the current row holds, including absent optional values
             step = step.column(field, field.getDataType().nullable(true));
@@ -305,9 +322,9 @@ public class EntityHistoryStore {
         // The primary key stays unnamed: PostgreSQL backs it with an index, and index names must be unique per schema,
         // so a fixed constraint name would collide as soon as a second entity is versioned. The generated name is
         // derived from the history table name and de-duplicated by PostgreSQL.
-        step.primaryKey(history.entityId(), history.revisionNumber())
-                .constraint(DSL.constraint(DSL.name(ENTITY_ID_FOREIGN_KEY_CONSTRAINT))
-                        .foreignKey(history.entityId())
+        step.primaryKey(history.primaryKey(), history.revisionNumber())
+                .constraint(DSL.constraint(DSL.name(primaryKeyColumn + FOREIGN_KEY_CONSTRAINT_SUFFIX))
+                        .foreignKey(history.primaryKey())
                         .references(JOOQUtils.resolveTable(entity), JOOQUtils.resolvePrimaryKey(entity))
                         .onDeleteCascade())
                 .execute();
@@ -332,11 +349,12 @@ public class EntityHistoryStore {
         var currentAlias = TableName.of("baseline_current");
         var current = JOOQUtils.resolveTable(entity, currentAlias);
         var currentId = JOOQUtils.resolvePrimaryKey(currentAlias, entity);
-        var historyEntityId = DSL.field(
-                DSL.name(history.table().getName(), ENTITY_ID_COLUMN.getValue()), SQLDataType.UUID);
+        // Both tables have a column with the physical primary-key name, so the history column must stay qualified
+        var historyPrimaryKey = DSL.field(
+                DSL.name(history.table().getName(), history.primaryKey().getName()), SQLDataType.UUID);
         var hasRevisions = DSL.exists(DSL.selectOne()
                 .from(history.table())
-                .where(historyEntityId.eq(currentId)));
+                .where(historyPrimaryKey.eq(currentId)));
 
         dslContext.insertInto(history.table(), history.insertFields())
                 .select(DSL.select(selectFields(history, currentId, 1L, BASELINE_LABEL))
@@ -423,7 +441,7 @@ public class EntityHistoryStore {
             @NonNull EntityId entityId) {
         var highestRevision = dslContext.select(DSL.max(history.revisionNumber()))
                 .from(history.table())
-                .where(history.entityId().eq(entityId.getValue()))
+                .where(history.primaryKey().eq(entityId.getValue()))
                 .fetchOne(0, Long.class);
         if (highestRevision == null) {
             throw new EntityHistoryUnavailableException(

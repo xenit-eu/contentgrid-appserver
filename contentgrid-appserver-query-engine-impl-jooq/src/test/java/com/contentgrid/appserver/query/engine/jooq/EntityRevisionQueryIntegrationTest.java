@@ -1,6 +1,7 @@
 package com.contentgrid.appserver.query.engine.jooq;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.contentgrid.appserver.application.model.Application;
 import com.contentgrid.appserver.application.model.Constraint;
@@ -11,6 +12,8 @@ import com.contentgrid.appserver.application.model.attributes.MultivalueAttribut
 import com.contentgrid.appserver.application.model.attributes.SimpleAttribute;
 import com.contentgrid.appserver.application.model.attributes.SimpleAttribute.Type;
 import com.contentgrid.appserver.application.model.attributes.flags.ETagFlag;
+import com.contentgrid.appserver.application.model.attributes.flags.ReadOnlyFlag;
+import com.contentgrid.appserver.application.model.exceptions.InvalidArgumentModelException;
 import com.contentgrid.appserver.application.model.values.ApplicationName;
 import com.contentgrid.appserver.application.model.values.AttributeName;
 import com.contentgrid.appserver.application.model.values.ColumnName;
@@ -18,6 +21,7 @@ import com.contentgrid.appserver.application.model.values.EntityName;
 import com.contentgrid.appserver.application.model.values.LinkName;
 import com.contentgrid.appserver.application.model.values.PathSegmentName;
 import com.contentgrid.appserver.application.model.values.TableName;
+import com.contentgrid.appserver.domain.values.EntityId;
 import com.contentgrid.appserver.domain.values.EntityRequest;
 import com.contentgrid.appserver.domain.values.ItemCount;
 import com.contentgrid.appserver.query.engine.api.QueryEngine;
@@ -39,6 +43,7 @@ import com.contentgrid.thunx.predicates.model.ThunkExpression;
 import com.contentgrid.thunx.predicates.model.Variable;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -139,10 +144,38 @@ class EntityRevisionQueryIntegrationTest {
             .attribute(INVOICE_BILLING_MONTH)
             .build();
 
+    private static final SimpleAttribute CUSTOM_KEYED_INVOICE_PRIMARY_KEY = SimpleAttribute.builder()
+            .name(AttributeName.of("invoice-id"))
+            .column(ColumnName.of("invoice_id"))
+            .type(Type.UUID)
+            .flag(ReadOnlyFlag.INSTANCE)
+            .build();
+
+    /**
+     * An ordinary attribute that keeps the physical name of the default primary key column.
+     */
+    private static final SimpleAttribute CUSTOM_KEYED_INVOICE_ORDINARY_ID = SimpleAttribute.builder()
+            .name(AttributeName.of("id"))
+            .column(ColumnName.of("id"))
+            .type(Type.TEXT)
+            .build();
+
+    private static final Entity CUSTOM_KEYED_INVOICE = Entity.builder()
+            .name(EntityName.of("custom_keyed_invoice"))
+            .table(TableName.of("custom_keyed_invoice"))
+            .pathSegment(PathSegmentName.of("custom-keyed-invoices"))
+            .linkName(LinkName.of("custom-keyed-invoices"))
+            .versioningEnabled(true)
+            .primaryKey(CUSTOM_KEYED_INVOICE_PRIMARY_KEY)
+            .attribute(CUSTOM_KEYED_INVOICE_ORDINARY_ID)
+            .attribute(INVOICE_BILLING_MONTH)
+            .build();
+
     private static final Application APPLICATION = Application.builder()
             .name(ApplicationName.of("revision-query-application"))
             .entity(COMPANY_INVOICE)
             .entity(PERSONAL_BILL)
+            .entity(CUSTOM_KEYED_INVOICE)
             .build();
 
     @Autowired
@@ -296,6 +329,73 @@ class EntityRevisionQueryIntegrationTest {
         assertThat(queryEngine.findRevision(APPLICATION, entityRequest, 1L, PERMIT_ALWAYS)).isEmpty();
         assertThat(queryEngine.countRevisions(APPLICATION, entityRequest, PERMIT_ALWAYS))
                 .isEqualTo(ItemCount.exact(0));
+    }
+
+    @Test
+    void revisionReadsOfCustomPrimaryKeyEntityDeriveTheConfiguredKey() {
+        var created = queryEngine.create(APPLICATION,
+                EntityCreateData.builder()
+                        .entityName(CUSTOM_KEYED_INVOICE.getName())
+                        .attribute(simpleValue(CUSTOM_KEYED_INVOICE_ORDINARY_ID, "legacy-42"))
+                        .attribute(simpleValue(INVOICE_BILLING_MONTH, "2025-11"))
+                        .build(),
+                PERMIT_ALWAYS, NONE_EVENTS);
+        queryEngine.update(APPLICATION,
+                EntityData.builder()
+                        .name(CUSTOM_KEYED_INVOICE.getName())
+                        .id(created.getId())
+                        .attribute(simpleValue(INVOICE_BILLING_MONTH, "2025-12"))
+                        .build(),
+                PERMIT_ALWAYS, NONE_EVENTS);
+
+        var request = EntityRequest.forEntity(CUSTOM_KEYED_INVOICE.getName(), created.getId());
+        var slice = queryEngine.findRevisions(APPLICATION, request, PERMIT_ALWAYS, new OffsetData(10, 0));
+
+        assertThat(slice.getRevisions())
+                .extracting(EntityRevisionData::getRevisionNumber)
+                .containsExactly(2L, 1L);
+        assertThat(slice.getRevisions())
+                .extracting(revision -> simpleValue(revision.getEntity(), INVOICE_BILLING_MONTH))
+                .containsExactly("2025-12", "2025-11");
+        // The ordinary attribute stored as 'id' is neither aliased nor overwritten by the history key
+        assertThat(slice.getRevisions())
+                .extracting(revision -> simpleValue(revision.getEntity(), CUSTOM_KEYED_INVOICE_ORDINARY_ID))
+                .containsExactly("legacy-42", "legacy-42");
+
+        assertThat(queryEngine.findRevision(APPLICATION, request, 1L, PERMIT_ALWAYS))
+                .hasValueSatisfying(revision -> {
+                    assertThat(revision.getEntity().getId()).isEqualTo(created.getId());
+                    assertThat(simpleValue(revision.getEntity(), CUSTOM_KEYED_INVOICE_ORDINARY_ID))
+                            .isEqualTo("legacy-42");
+                });
+        assertThat(queryEngine.countRevisions(APPLICATION, request, PERMIT_ALWAYS))
+                .isEqualTo(ItemCount.exact(2));
+    }
+
+    @Test
+    void runtimeRevisionReadOfEntityWithReservedRevisionColumnFailsBeforeQuerying() {
+        // A deployment that manages its schema with migrations never bootstraps tables, so the lookup itself has to
+        // reject the model before it resolves a projection from it
+        var application = Application.builder()
+                .name(ApplicationName.of("reserved-revision-column-application"))
+                .entity(Entity.builder()
+                        .name(EntityName.of("reserved_invoice"))
+                        .table(TableName.of("reserved_invoice"))
+                        .pathSegment(PathSegmentName.of("reserved-invoices"))
+                        .linkName(LinkName.of("reserved-invoices"))
+                        .versioningEnabled(true)
+                        .attribute(SimpleAttribute.builder()
+                                .name(AttributeName.of("revision_note"))
+                                .column(ColumnName.of("_revision_other"))
+                                .type(Type.TEXT)
+                                .build())
+                        .build())
+                .build();
+        var request = EntityRequest.forEntity(EntityName.of("reserved_invoice"), EntityId.of(UUID.randomUUID()));
+
+        var exception = assertThrows(InvalidArgumentModelException.class, () -> queryEngine.findRevisions(application,
+                request, PERMIT_ALWAYS, new OffsetData(10, 0)));
+        assertThat(exception.getMessage()).contains("_revision_other");
     }
 
     private RevisionSliceData findRevisions(EntityData created, ThunkExpression<Boolean> predicate, int limit,

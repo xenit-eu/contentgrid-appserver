@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.contentgrid.appserver.application.model.Application;
 import com.contentgrid.appserver.application.model.Constraint;
 import com.contentgrid.appserver.application.model.Entity;
+import com.contentgrid.appserver.application.model.attributes.Attribute;
 import com.contentgrid.appserver.application.model.attributes.CompositeAttribute;
 import com.contentgrid.appserver.application.model.attributes.CompositeAttributeImpl;
 import com.contentgrid.appserver.application.model.attributes.ContentAttribute;
@@ -17,8 +18,10 @@ import com.contentgrid.appserver.application.model.attributes.SimpleAttribute.Ty
 import com.contentgrid.appserver.application.model.attributes.UserAttribute;
 import com.contentgrid.appserver.application.model.attributes.flags.CreatedDateFlag;
 import com.contentgrid.appserver.application.model.attributes.flags.CreatorFlag;
+import com.contentgrid.appserver.application.model.attributes.flags.ETagFlag;
 import com.contentgrid.appserver.application.model.attributes.flags.ModifiedDateFlag;
 import com.contentgrid.appserver.application.model.attributes.flags.ModifierFlag;
+import com.contentgrid.appserver.application.model.attributes.flags.ReadOnlyFlag;
 import com.contentgrid.appserver.application.model.exceptions.InvalidArgumentModelException;
 import com.contentgrid.appserver.application.model.relations.ManyToManyRelation;
 import com.contentgrid.appserver.application.model.relations.ManyToOneRelation;
@@ -212,6 +215,25 @@ class JOOQTableCreatorTest {
             .name(AttributeName.of("tags"))
             .column(ColumnName.of("tags"))
             .itemType(Type.TEXT)
+            .build();
+
+    private static final SimpleAttribute VERSIONED_INVOICE_CREATED_AT = SimpleAttribute.builder()
+            .name(AttributeName.of("created_at"))
+            .column(ColumnName.of("created_at"))
+            .type(Type.DATETIME)
+            .build();
+
+    private static final SimpleAttribute VERSIONED_INVOICE_PRIMARY_KEY = SimpleAttribute.builder()
+            .name(AttributeName.of("invoice-id"))
+            .column(ColumnName.of("invoice_id"))
+            .type(Type.UUID)
+            .flag(ReadOnlyFlag.INSTANCE)
+            .build();
+
+    private static final SimpleAttribute VERSIONED_INVOICE_ORDINARY_ID = SimpleAttribute.builder()
+            .name(AttributeName.of("id"))
+            .column(ColumnName.of("id"))
+            .type(Type.UUID)
             .build();
 
     private static final Entity VERSIONED_BILL = Entity.builder()
@@ -420,27 +442,30 @@ class JOOQTableCreatorTest {
 
         var columnInfo = getColumnInfo("public", "company_invoice_history");
         assertEquals(11, columnInfo.size());
-        assertEquals("uuid", columnInfo.get("entity_id"));
-        assertBigInt(columnInfo.get("revision_number"));
-        assertEquals("text", columnInfo.get("label"));
-        assertEquals("timestamptz", columnInfo.get("created_at"));
+        // The history key reuses the physical primary-key column of the current row
+        assertEquals("uuid", columnInfo.get("id"));
+        assertBigInt(columnInfo.get("_revision_number"));
+        assertEquals("text", columnInfo.get("_revision_label"));
+        assertEquals("timestamptz", columnInfo.get("_revision_created_at"));
         assertEquals("text", columnInfo.get("number"));
         assertDecimal(columnInfo.get("amount"));
         assertEquals("text", columnInfo.get("content__id"));
         assertEquals("text", columnInfo.get("content__filename"));
         assertEquals("text", columnInfo.get("content__mimetype"));
         assertBigInt(columnInfo.get("content__length"));
+        assertNull(columnInfo.get("entity_id"));
+        assertNull(columnInfo.get("created_at"));
 
         // The snapshot keeps every typed column of the current row, including multi-value attributes
         assertTextArray(getColumnInfo("public", "company_invoice_history").get("tags"));
 
         var foreignKeys = getForeignKeys("public", "company_invoice_history");
         assertEquals(1, foreignKeys.size());
-        assertEquals("company_invoice", foreignKeys.get("entity_id"));
-        assertEquals("CASCADE", getForeignKeyDeleteRule("company_invoice_history", "entity_id"));
+        assertEquals("company_invoice", foreignKeys.get("id"));
+        assertEquals("CASCADE", getForeignKeyDeleteRule("company_invoice_history", "id"));
 
         var primaryKeyColumns = getConstraintColumns("company_invoice_history", "PRIMARY KEY");
-        assertEquals(List.of("entity_id", "revision_number"), primaryKeyColumns);
+        assertEquals(List.of("id", "_revision_number"), primaryKeyColumns);
 
         // Business uniqueness stays on the current table and is not inherited by history rows
         assertTrue(getConstraintColumns("company_invoice", "UNIQUE").contains("number"));
@@ -461,12 +486,12 @@ class JOOQTableCreatorTest {
         // Every history table needs its own generated primary key index in the same schema
         tableCreator.createTables(application);
 
-        assertEquals(List.of("entity_id", "revision_number"),
+        assertEquals(List.of("id", "_revision_number"),
                 getConstraintColumns("company_invoice_history", "PRIMARY KEY"));
-        assertEquals(List.of("entity_id", "revision_number"),
+        assertEquals(List.of("id", "_revision_number"),
                 getConstraintColumns("personal_bill_history", "PRIMARY KEY"));
-        assertEquals("company_invoice", getForeignKeys("public", "company_invoice_history").get("entity_id"));
-        assertEquals("personal_bill", getForeignKeys("public", "personal_bill_history").get("entity_id"));
+        assertEquals("company_invoice", getForeignKeys("public", "company_invoice_history").get("id"));
+        assertEquals("personal_bill", getForeignKeys("public", "personal_bill_history").get("id"));
 
         tableCreator.dropTables(application);
         assertTrue(getTables("public").isEmpty());
@@ -486,9 +511,9 @@ class JOOQTableCreatorTest {
 
         tableCreator.createTables(application);
 
-        assertEquals(List.of("entity_id", "revision_number"),
+        assertEquals(List.of("id", "_revision_number"),
                 getConstraintColumns(firstTable + "_history", "PRIMARY KEY"));
-        assertEquals(List.of("entity_id", "revision_number"),
+        assertEquals(List.of("id", "_revision_number"),
                 getConstraintColumns(secondTable + "_history", "PRIMARY KEY"));
 
         tableCreator.dropTables(application);
@@ -531,7 +556,94 @@ class JOOQTableCreatorTest {
     }
 
     @Test
-    void versionedEntityWithReservedHistoryColumnNameIsRejected() {
+    void versionedEntityWithOrdinaryCreatedAtKeepsBothTimestamps() {
+        var application = versionedApplication(VERSIONED_INVOICE_CREATED_AT);
+
+        tableCreator.createTables(application);
+
+        var columnInfo = getColumnInfo("public", "company_invoice_history");
+        // The entity attribute and the server-generated revision timestamp are separate columns
+        assertEquals("timestamptz", columnInfo.get("created_at"));
+        assertEquals("timestamptz", columnInfo.get("_revision_created_at"));
+
+        tableCreator.dropTables(application);
+        assertTrue(getTables("public").isEmpty());
+    }
+
+    @Test
+    void versionedEntityWithCustomPrimaryKeyKeepsOrdinaryIdColumn() {
+        var application = Application.builder()
+                .name(ApplicationName.of("custom-key-versioned-application"))
+                .entity(Entity.builder()
+                        .name(EntityName.of("company_invoice"))
+                        .pathSegment(PathSegmentName.of("company-invoices"))
+                        .linkName(LinkName.of("company-invoices"))
+                        .table(TableName.of("company_invoice"))
+                        .versioningEnabled(true)
+                        .primaryKey(VERSIONED_INVOICE_PRIMARY_KEY)
+                        .attribute(VERSIONED_INVOICE_ORDINARY_ID)
+                        .attribute(INVOICE_NUMBER)
+                        .build())
+                .build();
+
+        tableCreator.createTables(application);
+
+        var columnInfo = getColumnInfo("public", "company_invoice_history");
+        // The configured primary key is the history key; the ordinary attribute stored as 'id' stays a snapshot column
+        assertEquals("uuid", columnInfo.get("invoice_id"));
+        assertEquals("uuid", columnInfo.get("id"));
+        assertEquals(List.of("invoice_id", "_revision_number"),
+                getConstraintColumns("company_invoice_history", "PRIMARY KEY"));
+        assertEquals("company_invoice", getForeignKeys("public", "company_invoice_history").get("invoice_id"));
+        assertEquals("CASCADE", getForeignKeyDeleteRule("company_invoice_history", "invoice_id"));
+
+        tableCreator.dropTables(application);
+        assertTrue(getTables("public").isEmpty());
+    }
+
+    @Test
+    void versionedEntityWithReservedRevisionColumnNameIsRejected() {
+        assertReservedRevisionColumnIsRejected(SimpleAttribute.builder()
+                .name(AttributeName.of("billing_month"))
+                .column(ColumnName.of("_revision_number"))
+                .type(Type.TEXT)
+                .build(), "_revision_number");
+    }
+
+    @Test
+    void versionedEntityWithReservedRevisionPrefixIsRejected() {
+        assertReservedRevisionColumnIsRejected(SimpleAttribute.builder()
+                .name(AttributeName.of("revision_note"))
+                .column(ColumnName.of("_revision_other"))
+                .type(Type.TEXT)
+                .build(), "_revision_other");
+    }
+
+    @Test
+    void versionedEntityWithReservedRevisionETagColumnIsRejected() {
+        // The ETag is not part of a snapshot, but its physical name is still reserved on a versioned entity
+        assertReservedRevisionColumnIsRejected(SimpleAttribute.builder()
+                .name(AttributeName.of("version"))
+                .column(ColumnName.of("_revision_other"))
+                .type(Type.LONG)
+                .flag(ETagFlag.INSTANCE)
+                .build(), "_revision_other");
+    }
+
+    @Test
+    void versionedEntityWithReservedRevisionNestedColumnIsRejected() {
+        assertReservedRevisionColumnIsRejected(CompositeAttributeImpl.builder()
+                .name(AttributeName.of("audit"))
+                .attribute(SimpleAttribute.builder()
+                        .name(AttributeName.of("revision_note"))
+                        .column(ColumnName.of("_revision_other"))
+                        .type(Type.TEXT)
+                        .build())
+                .build(), "_revision_other");
+    }
+
+    @Test
+    void versionedEntityWithReservedRevisionPrimaryKeyIsRejected() {
         var application = Application.builder()
                 .name(ApplicationName.of("versioned-entity-application"))
                 .entity(Entity.builder()
@@ -540,17 +652,66 @@ class JOOQTableCreatorTest {
                         .linkName(LinkName.of("company-invoices"))
                         .table(TableName.of("company_invoice"))
                         .versioningEnabled(true)
-                        .attribute(SimpleAttribute.builder()
-                                .name(AttributeName.of("billing_month"))
-                                .column(ColumnName.of("revision_number"))
-                                .type(Type.TEXT)
+                        .primaryKey(SimpleAttribute.builder()
+                                .name(AttributeName.of("id"))
+                                .column(ColumnName.of("_revision_id"))
+                                .type(Type.UUID)
+                                .flag(ReadOnlyFlag.INSTANCE)
                                 .build())
                         .build())
                 .build();
 
         var exception = assertThrows(InvalidArgumentModelException.class, () -> tableCreator.createTables(application));
-        assertTrue(exception.getMessage().contains("revision_number"));
+        assertTrue(exception.getMessage().contains("_revision_id"));
         assertTrue(getTables("public").isEmpty());
+    }
+
+    @Test
+    void unversionedEntityMayUseReservedRevisionColumnName() {
+        var application = Application.builder()
+                .name(ApplicationName.of("unversioned-entity-application"))
+                .entity(Entity.builder()
+                        .name(EntityName.of("company_invoice"))
+                        .pathSegment(PathSegmentName.of("company-invoices"))
+                        .linkName(LinkName.of("company-invoices"))
+                        .table(TableName.of("company_invoice"))
+                        .attribute(SimpleAttribute.builder()
+                                .name(AttributeName.of("revision_note"))
+                                .column(ColumnName.of("_revision_other"))
+                                .type(Type.TEXT)
+                                .build())
+                        .build())
+                .build();
+
+        // Reserving the prefix only applies to entities that opted in to versioning
+        tableCreator.createTables(application);
+        assertEquals("text", getColumnInfo("public", "company_invoice").get("_revision_other"));
+
+        tableCreator.dropTables(application);
+        assertTrue(getTables("public").isEmpty());
+    }
+
+    private void assertReservedRevisionColumnIsRejected(Attribute attribute, String reservedColumn) {
+        var application = versionedApplication(attribute);
+
+        var exception = assertThrows(InvalidArgumentModelException.class, () -> tableCreator.createTables(application));
+        assertTrue(exception.getMessage().contains(reservedColumn));
+        assertTrue(exception.getMessage().contains("_revision_"));
+        assertTrue(getTables("public").isEmpty());
+    }
+
+    private static Application versionedApplication(Attribute attribute) {
+        return Application.builder()
+                .name(ApplicationName.of("versioned-entity-application"))
+                .entity(Entity.builder()
+                        .name(EntityName.of("company_invoice"))
+                        .pathSegment(PathSegmentName.of("company-invoices"))
+                        .linkName(LinkName.of("company-invoices"))
+                        .table(TableName.of("company_invoice"))
+                        .versioningEnabled(true)
+                        .attribute(attribute)
+                        .build())
+                .build();
     }
 
     @Test
