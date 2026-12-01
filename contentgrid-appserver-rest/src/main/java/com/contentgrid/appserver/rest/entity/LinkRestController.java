@@ -22,7 +22,7 @@ import com.contentgrid.appserver.domain.values.LinkRequest;
 import com.contentgrid.appserver.domain.values.version.Version;
 import com.contentgrid.appserver.domain.values.version.VersionConstraint;
 import com.contentgrid.appserver.rest.VersionValidator;
-import com.contentgrid.appserver.rest.entity.util.ContentResource;
+import com.contentgrid.appserver.rest.entity.util.ContentRangeUtil;
 import com.contentgrid.appserver.rest.entity.util.EmptyContentResourceProxy;
 import com.contentgrid.appserver.rest.exception.ContentNotFoundException;
 import com.contentgrid.appserver.rest.hal.links.factory.LinkFactoryProvider;
@@ -91,12 +91,13 @@ public class LinkRestController {
             @PathVariable PathSegmentName entityName,
             @PathVariable EntityId entityId,
             @PathVariable PathSegmentName linkPath,
+            @RequestHeader HttpHeaders httpHeaders,
             VersionConstraint versionConstraint,
             WebRequest webRequest,
             AuthorizationContext authorizationContext,
             LinkFactoryProvider linkFactoryProvider
             ) {
-        var response = getLink(application, entityName, entityId, linkPath, versionConstraint, webRequest, authorizationContext, linkFactoryProvider);
+        var response = getLink(application, entityName, entityId, linkPath, httpHeaders, versionConstraint, webRequest, authorizationContext, linkFactoryProvider);
         if (response == null) {
             return null;
         }
@@ -111,6 +112,7 @@ public class LinkRestController {
             @PathVariable PathSegmentName entityName,
             @PathVariable EntityId entityId,
             @PathVariable PathSegmentName linkPath,
+            @RequestHeader HttpHeaders httpHeaders,
             VersionConstraint versionConstraint,
             WebRequest webRequest,
             AuthorizationContext authorizationContext,
@@ -141,6 +143,10 @@ public class LinkRestController {
         return maybeTargetLink.map(targetLink -> switch(targetLink) {
             case ContentValue contentValue -> {
                 var content = contentValue.getContent();
+                var contentResource = ContentRangeUtil.toResource(
+                        contentValue.getContent(),
+                        ContentRangeUtil.parseRanges(httpHeaders)
+                );
                 if (content.getMimeType() == null) {
                     throw new ContentNotFoundException(
                             EntityIdentity.forEntity(entity.getName(), entityId),
@@ -154,7 +160,7 @@ public class LinkRestController {
                 yield responseEntityBuilder
                         .contentType(MediaType.parseMediaType(content.getMimeType()))
                         .header(HttpHeaders.CONTENT_DISPOSITION, disposition.build().toString())
-                        .body(new ContentResource(content));
+                        .body(contentResource);
             }
             case TextValue textValue -> responseEntityBuilder
                     .contentType(MediaType.TEXT_PLAIN)
