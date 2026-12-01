@@ -33,6 +33,7 @@ import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.With;
 import org.springframework.hateoas.server.MethodLinkBuilderFactory;
+import org.springframework.http.HttpHeaders;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.util.UriTemplate;
@@ -298,6 +299,7 @@ public class LinkFactoryProvider {
                                                 entity.getPathSegment(),
                                                 entityIdentity.getEntityId(),
                                                 pathSegments,
+                                                HttpHeaders.EMPTY,
                                                 null,
                                                 null,
                                                 null,

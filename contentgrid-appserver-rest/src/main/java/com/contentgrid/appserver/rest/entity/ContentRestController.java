@@ -6,7 +6,6 @@ import com.contentgrid.appserver.application.model.values.AttributeName;
 import com.contentgrid.appserver.application.model.values.EntityName;
 import com.contentgrid.appserver.application.model.values.PathSegmentName;
 import com.contentgrid.appserver.domain.ContentApi;
-import com.contentgrid.appserver.domain.ContentApi.Content;
 import com.contentgrid.appserver.domain.authorization.AuthorizationContext;
 import com.contentgrid.appserver.domain.data.DataEntry.FileDataEntry;
 import com.contentgrid.appserver.domain.data.DataEntry.FileDataEntry.InputStreamSupplier;
@@ -15,15 +14,13 @@ import com.contentgrid.appserver.domain.values.EntityId;
 import com.contentgrid.appserver.domain.values.EntityIdentity;
 import com.contentgrid.appserver.domain.values.version.VersionConstraint;
 import com.contentgrid.appserver.rest.VersionValidator;
-import com.contentgrid.appserver.rest.entity.util.ContentResource;
+import com.contentgrid.appserver.rest.entity.util.ContentRangeUtil;
 import com.contentgrid.appserver.rest.entity.util.EmptyContentResourceProxy;
 import com.contentgrid.appserver.rest.exception.ContentNotFoundException;
-import com.contentgrid.appserver.rest.exception.UnsatisfiableRangeHttpException;
 import com.contentgrid.appserver.rest.mapping.SpecializedOnPropertyType;
 import com.contentgrid.appserver.rest.mapping.SpecializedOnPropertyType.PropertyType;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.util.List;
 import java.util.Optional;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
@@ -32,8 +29,6 @@ import org.springframework.core.io.InputStreamResource;
 import org.springframework.core.io.Resource;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpRange;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -47,7 +42,6 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.multipart.MultipartFile;
-import org.springframework.web.server.ResponseStatusException;
 
 @RestController
 @RequiredArgsConstructor(onConstructor_ = @Autowired)
@@ -101,7 +95,9 @@ public class ContentRestController {
             return null; // The response headers inside webRequest are modified as side effect
         }
 
-        var resource = toResource(content, parseRanges(httpHeaders));
+        var resource = ContentRangeUtil.toResource(
+                content,
+                ContentRangeUtil.parseRanges(httpHeaders));
 
         // Content-Type
         var contentType = MediaType.parseMediaType(content.getMimeType());
@@ -118,43 +114,6 @@ public class ContentRestController {
                 .eTag(versionValidator.calculateETag(content.getVersion()))
                 .header(HttpHeaders.CONTENT_DISPOSITION, contentDisposition.toString())
                 .body(resource);
-    }
-
-    private static List<HttpRange> parseRanges(HttpHeaders httpHeaders) {
-        if(!httpHeaders.containsHeader(HttpHeaders.RANGE)) {
-            return List.of();
-        }
-        try {
-            var ranges = httpHeaders.getRange();
-            if(ranges.isEmpty()) {
-                // As per https://datatracker.ietf.org/doc/html/rfc9110#section-14.1.1; at least one range specifier is required
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "At least one range specifier is required");
-            }
-            return ranges;
-        } catch(IllegalArgumentException e) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Can not parse Range header", e);
-        }
-    }
-
-    private static Resource toResource(Content content, List<HttpRange> ranges) {
-        if(ranges.isEmpty()) {
-            return new ContentResource(content);
-        }
-
-        var start = ranges.stream()
-                .mapToLong(r -> r.getRangeStart(content.getLength()))
-                .min()
-                .orElseThrow();
-        var end = ranges.stream()
-                .mapToLong(r -> r.getRangeEnd(content.getLength()))
-                .max()
-                .orElseThrow();
-
-        if(start >= content.getLength()) {
-            throw new UnsatisfiableRangeHttpException(content.getLength());
-        }
-
-        return new ContentResource(content.withByteRange(start, end));
     }
 
     /*
