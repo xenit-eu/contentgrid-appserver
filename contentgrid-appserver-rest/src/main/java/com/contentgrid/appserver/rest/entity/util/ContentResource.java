@@ -1,7 +1,6 @@
 package com.contentgrid.appserver.rest.entity.util;
 
 
-import com.contentgrid.appserver.domain.ContentApi;
 import com.contentgrid.appserver.domain.ContentApi.Content;
 import java.io.IOException;
 import java.io.InputStream;
@@ -12,7 +11,7 @@ import org.springframework.core.io.AbstractResource;
 @EqualsAndHashCode(callSuper = false)
 public class ContentResource extends AbstractResource {
     @NonNull
-    private final ContentApi.Content content;
+    private final Content content;
 
     public ContentResource(Content content) {
         this.content = content;
