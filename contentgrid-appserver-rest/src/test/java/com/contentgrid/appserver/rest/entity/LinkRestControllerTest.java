@@ -489,7 +489,10 @@ public class LinkRestControllerTest {
                             Map.of(HttpHeaders.CONTENT_TYPE, MediaType.TEXT_PLAIN),
                             List.of(status().isNoContent()),
                             (LinkLookup) LinkRestControllerTest::findSummary,
-                            (DomainExpectation) maybe -> assertThat(maybe).isEmpty()),
+                            (DomainExpectation) maybe -> assertThat(maybe).get()
+                                    .isInstanceOfSatisfying(TextValue.class, textValue ->
+                                            assertThat(textValue.getValue()).isEqualTo(""))
+                    ),
                     Arguments.argumentSet(
                             "contentLink",
                             PORTRAIT_LINK_PATH,
@@ -502,9 +505,12 @@ public class LinkRestControllerTest {
                                     .asInstanceOf(InstanceOfAssertFactories.type(ContentValue.class))
                                     .satisfies(contentValue -> {
                                         assertThat(contentValue.getContent().getFilename()).isEqualTo("new.jpg");
-                                        assertThat(contentValue.getContent().getMimeType()).isEqualTo(MediaType.IMAGE_JPEG_VALUE);
-                                        assertThat(contentValue.getContent().getInputStream()).hasSameContentAs(ByteArrayInputStream.nullInputStream());
-                                    }))
+                                        assertThat(contentValue.getContent().getMimeType()).isEqualTo(
+                                                MediaType.IMAGE_JPEG_VALUE);
+                                        assertThat(contentValue.getContent().getInputStream()).hasSameContentAs(
+                                                ByteArrayInputStream.nullInputStream());
+                                    })
+                    )
             );
         }
 

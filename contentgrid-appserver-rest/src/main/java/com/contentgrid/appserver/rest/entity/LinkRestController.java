@@ -14,7 +14,6 @@ import com.contentgrid.appserver.domain.StoredLinkValue.TextValue;
 import com.contentgrid.appserver.domain.authorization.AuthorizationContext;
 import com.contentgrid.appserver.domain.data.DataEntry.FileDataEntry;
 import com.contentgrid.appserver.domain.data.DataEntry.FileDataEntry.InputStreamSupplier;
-import com.contentgrid.appserver.domain.data.DataEntry.NullDataEntry;
 import com.contentgrid.appserver.domain.data.DataEntry.StringDataEntry;
 import com.contentgrid.appserver.domain.data.InvalidPropertyDataException;
 import com.contentgrid.appserver.domain.values.EntityId;
@@ -64,6 +63,13 @@ public class LinkRestController {
     private Entity getEntityOrThrow(Application application, PathSegmentName entityName) {
         return application.getEntityByPathSegment(entityName)
                 .orElseThrow(() -> new EntityDefinitionNotFoundException(entityName.getValue()));
+    }
+
+    private StoredEntityLink getStoredLinkOrThrow(@NonNull Entity entity, @NonNull PathSegmentName linkPath) {
+        // Spring includes the leading slash in the value of a multi-segment parameter
+        var strippedLinkPath = PathSegmentName.of(linkPath.getValue().substring(1));
+        return entity.getStoredEntityLinkByPathSegment(strippedLinkPath)
+                .orElseThrow(InvalidEntityLinkException::new);
     }
 
     /*
@@ -182,7 +188,7 @@ public class LinkRestController {
         var maybeNewValue = datamodelApi.updateLink(
                 application,
                 linkRequest,
-                requestBody != null ? new StringDataEntry(requestBody) : NullDataEntry.INSTANCE,
+                requestBody != null ? new StringDataEntry(requestBody) : new StringDataEntry(""),
                 authorizationContext
         );
         return maybeNewValue.map((newValue) -> ResponseEntity.noContent().eTag(versionValidator.calculateETag(newValue.getVersion())).build())
@@ -246,12 +252,5 @@ public class LinkRestController {
                 .withVersionConstraint(versionConstraint);
         datamodelApi.deleteLink(application, linkRequest, authorizationContext);
         return ResponseEntity.noContent().build();
-    }
-
-    private StoredEntityLink getStoredLinkOrThrow(@NonNull Entity entity, @NonNull PathSegmentName linkPath) {
-        // Spring includes the leading slash in the value of a multi-segment parameter
-        var strippedLinkPath = PathSegmentName.of(linkPath.getValue().substring(1));
-        return entity.getStoredEntityLinkByPathSegment(strippedLinkPath)
-                .orElseThrow(InvalidEntityLinkException::new);
     }
 }
