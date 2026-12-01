@@ -8,8 +8,8 @@ import com.contentgrid.appserver.application.model.exceptions.EntityDefinitionNo
 import com.contentgrid.appserver.application.model.links.StoredEntityLink;
 import com.contentgrid.appserver.application.model.values.PathSegmentName;
 import com.contentgrid.appserver.domain.DatamodelApiImpl;
+import com.contentgrid.appserver.domain.StoredLinkValue;
 import com.contentgrid.appserver.domain.StoredLinkValue.ContentValue;
-import com.contentgrid.appserver.domain.StoredLinkValue.NullValue;
 import com.contentgrid.appserver.domain.StoredLinkValue.TextValue;
 import com.contentgrid.appserver.domain.authorization.AuthorizationContext;
 import com.contentgrid.appserver.domain.data.DataEntry.FileDataEntry;
@@ -20,6 +20,7 @@ import com.contentgrid.appserver.domain.data.InvalidPropertyDataException;
 import com.contentgrid.appserver.domain.values.EntityId;
 import com.contentgrid.appserver.domain.values.EntityIdentity;
 import com.contentgrid.appserver.domain.values.LinkRequest;
+import com.contentgrid.appserver.domain.values.version.Version;
 import com.contentgrid.appserver.domain.values.version.VersionConstraint;
 import com.contentgrid.appserver.rest.VersionValidator;
 import com.contentgrid.appserver.rest.entity.util.ContentResource;
@@ -101,7 +102,7 @@ public class LinkRestController {
     }
 
     @GetMapping("/{entityName}/{entityId}/{*linkPath}")
-    public ResponseEntity<Resource> getLink(
+    public ResponseEntity<? extends Resource> getLink(
             Application application,
             @PathVariable PathSegmentName entityName,
             @PathVariable EntityId entityId,
@@ -120,20 +121,20 @@ public class LinkRestController {
         // Not passing a versionConstraint in the linkRequest implies an ANY versionConstraint.
         // The versionValidator will then check the ETAG and version again and handle the response appropriately
         var linkRequest = LinkRequest.forLink(entity.getName(), entityId, storedLink.getIdentity());
-        var targetLink = datamodelApi.findLink(
+        var maybeTargetLink = datamodelApi.findLink(
                 application,
                 linkRequest,
                 authorizationContext
-        ).orElse(new NullValue());
+        );
 
-        if (versionValidator.checkVersion(webRequest, versionConstraint, targetLink.getVersion())) {
+        var targetLinkVersion = maybeTargetLink.map(StoredLinkValue::getVersion).orElse(Version.nonExisting());
+        if (versionValidator.checkVersion(webRequest, versionConstraint, targetLinkVersion)) {
             return null;
         }
 
         var responseEntityBuilder = ResponseEntity.ok()
-                .eTag(versionValidator.calculateETag(targetLink.getVersion()));
-
-        return switch(targetLink) {
+                .eTag(versionValidator.calculateETag(targetLinkVersion));
+        return maybeTargetLink.map(targetLink -> switch(targetLink) {
             case ContentValue contentValue -> {
                 var content = contentValue.getContent();
                 if (content.getMimeType() == null) {
@@ -151,17 +152,12 @@ public class LinkRestController {
                         .header(HttpHeaders.CONTENT_DISPOSITION, disposition.build().toString())
                         .body(new ContentResource(content));
             }
-            case TextValue textValue -> {
-                yield responseEntityBuilder
-                        .contentType(MediaType.TEXT_PLAIN)
-                        .body(new ByteArrayResource(textValue.getValue().getBytes()));
-            }
-            case NullValue nullValue -> {
-                throw new ContentNotFoundException(
-                        EntityIdentity.forEntity(entity.getName(), entityId),
-                        storedLink.getStorage().getFirst());
-            }
-        };
+            case TextValue textValue -> responseEntityBuilder
+                    .contentType(MediaType.TEXT_PLAIN)
+                    .body(new ByteArrayResource(textValue.getValue().getBytes()));
+        }).orElseThrow(() -> new ContentNotFoundException(
+                EntityIdentity.forEntity(entity.getName(), entityId),
+                storedLink.getStorage().getFirst()));
     }
 
     @SpecializedOnLinkType(type = StoredLinkType.TEXT, entityPathVariable = "entityName", linkPathVariable = "*linkPath")

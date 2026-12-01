@@ -16,7 +16,6 @@ public class UnsatisfiedVersionException extends RuntimeException { //TODO ACC-2
             @NonNull Version actualVersion,
             @NonNull VersionConstraint requestedVersion
     ) {
-        super();
         this.actualVersion = actualVersion;
         this.requestedVersion = requestedVersion;
     }
