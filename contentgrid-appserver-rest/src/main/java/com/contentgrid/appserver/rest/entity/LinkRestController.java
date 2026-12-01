@@ -207,7 +207,9 @@ public class LinkRestController {
                 .withVersionConstraint(versionConstraint);
 
         String filename = null;
-        if (contentDisposition != null) {
+        if (requestBody != null) {
+            filename = requestBody.getFilename();
+        } else if (contentDisposition != null) {
             try {
                 filename = ContentDisposition.parse(contentDisposition).getFilename();
             } catch (IllegalArgumentException e) {
