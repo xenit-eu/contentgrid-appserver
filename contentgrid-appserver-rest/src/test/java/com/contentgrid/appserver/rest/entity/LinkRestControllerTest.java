@@ -456,7 +456,6 @@ public class LinkRestControllerTest {
         void test_withoutRequestBody_returns204NoContent(
                 String endpoint,
                 Map<String, Object> headers,
-                List<ResultMatcher> restExpectations,
                 LinkLookup linkLookup,
                 DomainExpectation domainExpectation
         ) throws Exception {
@@ -467,7 +466,8 @@ public class LinkRestControllerTest {
             }
 
             mockMvc.perform(requestBuilder)
-                    .andExpectAll(restExpectations.toArray(new ResultMatcher[0]));
+                    .andExpect(status().isNoContent())
+                    .andExpect(header().exists(HttpHeaders.ETAG));
 
             assertThat(linkLookup.find(LinkRestControllerTest.this, personUrl)).satisfies(domainExpectation);
         }
@@ -478,7 +478,6 @@ public class LinkRestControllerTest {
                             "textLink",
                             SUMMARY_LINK_PATH,
                             Map.of(HttpHeaders.CONTENT_TYPE, MediaType.TEXT_PLAIN),
-                            List.of(status().isNoContent()),
                             (LinkLookup) LinkRestControllerTest::findSummary,
                             (DomainExpectation) maybe -> assertThat(maybe).get()
                                     .isInstanceOfSatisfying(TextValue.class, textValue ->
@@ -489,13 +488,26 @@ public class LinkRestControllerTest {
                             PORTRAIT_LINK_PATH,
                             Map.of(HttpHeaders.CONTENT_TYPE, MediaType.IMAGE_JPEG,
                                     HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"new.jpg\""),
-                            List.of(status().isNoContent(),
-                                    header().exists(HttpHeaders.ETAG)),
                             (LinkLookup) LinkRestControllerTest::findPortrait,
                             (DomainExpectation) maybe -> assertThat(maybe).get()
                                     .asInstanceOf(InstanceOfAssertFactories.type(ContentValue.class))
                                     .satisfies(contentValue -> {
                                         assertThat(contentValue.getContent().getFilename()).isEqualTo("new.jpg");
+                                        assertThat(contentValue.getContent().getMimeType()).isEqualTo(
+                                                MediaType.IMAGE_JPEG_VALUE);
+                                        assertThat(contentValue.getContent().getInputStream()).hasSameContentAs(
+                                                ByteArrayInputStream.nullInputStream());
+                                    })
+                    ),
+                    Arguments.argumentSet(
+                            "contentLink_withoutContentDispositionHeader",
+                            PORTRAIT_LINK_PATH,
+                            Map.of(HttpHeaders.CONTENT_TYPE, MediaType.IMAGE_JPEG),
+                            (LinkLookup) LinkRestControllerTest::findPortrait,
+                            (DomainExpectation) maybe -> assertThat(maybe).get()
+                                    .asInstanceOf(InstanceOfAssertFactories.type(ContentValue.class))
+                                    .satisfies(contentValue -> {
+                                        assertThat(contentValue.getContent().getFilename()).isNull();
                                         assertThat(contentValue.getContent().getMimeType()).isEqualTo(
                                                 MediaType.IMAGE_JPEG_VALUE);
                                         assertThat(contentValue.getContent().getInputStream()).hasSameContentAs(
