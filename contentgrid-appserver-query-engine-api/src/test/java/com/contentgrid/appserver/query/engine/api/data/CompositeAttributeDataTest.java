@@ -2,7 +2,9 @@ package com.contentgrid.appserver.query.engine.api.data;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.contentgrid.appserver.application.model.propertypath.PropertyPath;
+import com.contentgrid.appserver.application.model.propertypath.AttributePath;
+import com.contentgrid.appserver.application.model.propertypath.CompositeAttributePath;
+import com.contentgrid.appserver.application.model.propertypath.SimpleAttributePath;
 import com.contentgrid.appserver.application.model.values.AttributeName;
 import java.util.List;
 import java.util.stream.Stream;
@@ -21,50 +23,44 @@ class CompositeAttributeDataTest {
             TOP_LEVEL_ATTRIBUTE,
             COMPOSITE));
 
-    private AttributeName[] mapToPaths(List<String> strings) {
-        return strings.stream()
-                .map(AttributeName::of)
-                .toArray(AttributeName[]::new);
+
+    @ParameterizedTest
+    @MethodSource
+    void testHasAttributes_returnsEmpty(AttributePath attributePath) {
+        assertThat(ROOT.getNestedAttributeByPath(attributePath)).isEmpty();
     }
 
-    private static Stream<Arguments> pathsToEmpty() {
+    private static Stream<Arguments> testHasAttributes_returnsEmpty() {
         return Stream.of(
-                Arguments.of(List.of("")),
-                Arguments.of(List.of("non-existing")),
-                Arguments.of(List.of(NESTED_SIMPLE_ATTRIBUTE.getName().getValue())),
-                Arguments.of(List.of(COMPOSITE.getName().getValue(), "non-existing"))
+                Arguments.argumentSet("empty", new SimpleAttributePath(AttributeName.of(""))),
+                Arguments.argumentSet("non-existing", new SimpleAttributePath(AttributeName.of("non-existing"))),
+                Arguments.argumentSet("nested simple attribute", new SimpleAttributePath(NESTED_SIMPLE_ATTRIBUTE.getName())),
+                Arguments.argumentSet("composite attribute", new CompositeAttributePath(COMPOSITE.getName(), new SimpleAttributePath(AttributeName.of("non-existing"))))
         );
     }
 
     @ParameterizedTest
-    @MethodSource("pathsToEmpty")
-    void testHasAttributes_returnsEmpty(List<String> path) {
-        assertThat(ROOT.getNestedAttributeByPath(PropertyPath.toAttribute(mapToPaths(path)))).isEmpty();
-    }
-
-    private static Stream<Arguments> pathsToAttributes() {
-        return Stream.of(
-                Arguments.argumentSet("Top level simple",
-                        List.of(TOP_LEVEL_ATTRIBUTE.getName().getValue()),
-                        TOP_LEVEL_ATTRIBUTE),
-                Arguments.argumentSet("Nested simple",
-                        List.of(COMPOSITE.getName().getValue(), NESTED_SIMPLE_ATTRIBUTE.getName().getValue()),
-                        NESTED_SIMPLE_ATTRIBUTE),
-                Arguments.argumentSet("Top level composite",
-                        List.of(COMPOSITE.getName().getValue()),
-                        COMPOSITE),
-                Arguments.argumentSet("nested composite",
-                        List.of(COMPOSITE.getName().getValue(), EMPTY_NESTED_COMPOSITE.getName().getValue()),
-                        EMPTY_NESTED_COMPOSITE)
-        );
-    }
-
-    @ParameterizedTest
-    @MethodSource("pathsToAttributes")
-    void testHasAttributes_params(List<String> path, AttributeData expected) {
-        assertThat(ROOT.getNestedAttributeByPath(PropertyPath.toAttribute(mapToPaths(path))))
-                .isNotEmpty()
+    @MethodSource
+    void testHasAttributes_returnsData(AttributePath path, AttributeData expected) {
+        assertThat(ROOT.getNestedAttributeByPath(path))
                 .get()
                 .isEqualTo(expected);
+    }
+
+    private static Stream<Arguments> testHasAttributes_returnsData() {
+        return Stream.of(
+                Arguments.argumentSet("Top level simple",
+                        new SimpleAttributePath(TOP_LEVEL_ATTRIBUTE.getName()),
+                        TOP_LEVEL_ATTRIBUTE),
+                Arguments.argumentSet("Nested simple",
+                        new CompositeAttributePath(COMPOSITE.getName(), new SimpleAttributePath(NESTED_SIMPLE_ATTRIBUTE.getName())),
+                        NESTED_SIMPLE_ATTRIBUTE),
+                Arguments.argumentSet("Top level composite",
+                        new SimpleAttributePath(COMPOSITE.getName()),
+                        COMPOSITE),
+                Arguments.argumentSet("nested composite",
+                        new CompositeAttributePath(COMPOSITE.getName(), new SimpleAttributePath(EMPTY_NESTED_COMPOSITE.getName())),
+                        EMPTY_NESTED_COMPOSITE)
+        );
     }
 }
