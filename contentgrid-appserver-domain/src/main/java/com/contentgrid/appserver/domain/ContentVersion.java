@@ -9,7 +9,7 @@ import java.util.Optional;
 import lombok.experimental.UtilityClass;
 
 @UtilityClass
-public class ContentVersion extends AbstractHashbasedVersion {
+public class ContentVersion {
 
     public static Optional<Version> calculate(
             ContentAttribute contentAttribute,
@@ -32,7 +32,7 @@ public class ContentVersion extends AbstractHashbasedVersion {
         // Length is irrelevant, since the only way to change length is to upload new content, which changes the content id
         var mimeType = getAttribute(contentAttribute.getMimetype(), attributeData);
 
-        return Optional.of(Version.exactly(hash(
+        return Optional.of(Version.exactly(VersionHash.hash(
                 contentId,
                 mimeType
         )));

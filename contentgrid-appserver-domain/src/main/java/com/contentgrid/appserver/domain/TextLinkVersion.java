@@ -11,7 +11,7 @@ import lombok.NonNull;
 import lombok.experimental.UtilityClass;
 
 @UtilityClass
-public class TextLinkVersion extends AbstractHashbasedVersion {
+public class TextLinkVersion {
 
     public static Version calculate(
             @NonNull EntityIdentity entityIdentity,
@@ -25,8 +25,8 @@ public class TextLinkVersion extends AbstractHashbasedVersion {
         if (linkIdentity instanceof NamedLink namedLink) {
             hashArgs.add(namedLink.name());
         }
-        hashArgs.add(hash(value));
+        hashArgs.add(value);
 
-        return Version.exactly(hash(hashArgs.toArray(new String[0])));
+        return Version.exactly(VersionHash.hash(hashArgs.toArray(new String[0])));
     }
 }
