@@ -5,13 +5,15 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import lombok.SneakyThrows;
+import lombok.experimental.UtilityClass;
 
-public sealed abstract class AbstractHashbasedVersion permits TextLinkVersion, ContentVersion {
+@UtilityClass
+public class VersionHash {
 
     private static final int HASH_LENGTH_BYTES = 16;
 
     @SneakyThrows(NoSuchAlgorithmException.class)
-    protected static String hash(String... inputs) {
+    static String hash(String... inputs) {
         var md = MessageDigest.getInstance("SHA256");
 
         for (var input : inputs) {
