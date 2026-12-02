@@ -2219,7 +2219,7 @@ class DatamodelApiImplTest {
 
         private static EntityData createDocumentDataWithEmptyLinks(EntityId id) {
             return new EntityData(
-                    EntityIdentity.forEntity(DOCUMENT.getName(), id, Version.unspecified()),
+                    EntityIdentity.forEntity(DOCUMENT.getName(), id).withVersion(Version.unspecified()),
                     List.of(buildLinksAttribute(null))
             );
         }
@@ -2230,7 +2230,7 @@ class DatamodelApiImplTest {
 
         private static EntityData createDocumentData(EntityId id, Version entityVersion) {
             return new EntityData(
-                    EntityIdentity.forEntity(DOCUMENT.getName(), id, entityVersion),
+                    EntityIdentity.forEntity(DOCUMENT.getName(), id).withVersion(entityVersion),
                     List.of(buildLinksAttribute(
                             new SimpleAttributeData<>(FTS_ATTRIBUTE.getName(), EXTRACTION),
                             PDF_COMPOSITE_ATTRIBUTE_DATA),
@@ -2569,11 +2569,8 @@ class DatamodelApiImplTest {
                     .thenReturn(new UpdateResult(entityData, updateResultEntityData));
             var result = datamodelApi.updateLink(
                     DOCUMENT_APPLICATION,
-                    LinkRequest.forLink(
-                            DOCUMENT.getName(),
-                            entityId,
-                            FTS_LINK.getIdentity(),
-                            mustMatchVersionConstraint),
+                    LinkRequest.forLink(DOCUMENT.getName(), entityId, FTS_LINK.getIdentity())
+                            .withVersionConstraint(mustMatchVersionConstraint),
                     new StringDataEntry("UPDATED_TEXT"),
                     AuthorizationContext.allowAll());
 
@@ -2684,12 +2681,8 @@ class DatamodelApiImplTest {
 
             var result = datamodelApi.updateLink(
                     DOCUMENT_APPLICATION,
-                    LinkRequest.forLink(
-                            DOCUMENT.getName(),
-                            entityId,
-                            PDF_RENDITION_LINK.getIdentity(),
-                            mustMatchVersionConstraint
-                            ),
+                    LinkRequest.forLink(DOCUMENT.getName(), entityId, PDF_RENDITION_LINK.getIdentity())
+                            .withVersionConstraint(mustMatchVersionConstraint),
                     new FileDataEntry(fileName, contentType, inputStreamWithSize(150)),
                     AuthorizationContext.allowAll());
 
@@ -2744,11 +2737,8 @@ class DatamodelApiImplTest {
             assertThatThrownBy(() -> {
                         datamodelApi.updateLink(
                                 DOCUMENT_APPLICATION,
-                                LinkRequest.forLink(
-                                        DOCUMENT.getName(),
-                                        entityId,
-                                        FTS_LINK.getIdentity(),
-                                        Version.exactly("SHOULD_NOT_BE_SATISFIED")),
+                                LinkRequest.forLink(DOCUMENT.getName(), entityId, FTS_LINK.getIdentity())
+                                        .withVersionConstraint(Version.exactly("SHOULD_NOT_BE_SATISFIED")),
                                 new StringDataEntry(EXTRACTION),
                                 AuthorizationContext.allowAll()
                         );
@@ -2774,11 +2764,8 @@ class DatamodelApiImplTest {
             assertThatThrownBy(() -> {
                         datamodelApi.updateLink(
                                 DOCUMENT_APPLICATION,
-                                LinkRequest.forLink(
-                                        DOCUMENT.getName(),
-                                        entityId,
-                                        PDF_RENDITION_LINK.getIdentity(),
-                                        Version.exactly("SHOULD_NOT_BE_SATISFIED")),
+                                LinkRequest.forLink(DOCUMENT.getName(), entityId, PDF_RENDITION_LINK.getIdentity())
+                                        .withVersionConstraint(Version.exactly("SHOULD_NOT_BE_SATISFIED")),
                                 new FileDataEntry(fileName, contentType, inputStreamWithSize(150)),
                                 AuthorizationContext.allowAll()
                         );
