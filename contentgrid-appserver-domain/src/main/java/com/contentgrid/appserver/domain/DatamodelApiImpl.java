@@ -533,12 +533,12 @@ public class DatamodelApiImpl implements DatamodelApi, EntityLinkApi {
                 application,
                 targetEntity.getName(),
                 AttributeAndRelationMapper.from(new SingleDataEntryToDataEntryMapper(storage), (r, i) -> Optional.empty() ),
-                // Like updatePartial for entities, missing fields are ommited so they are not updated
+                // We only provide data for the link itself, so this is like updatePartial for entities: missing fields are omitted
                 FilterDataEntryMapper.omitMissing(),
                 new AuditAttributeMapper(Mode.UPDATE, authorizationContext.user(), Instant.now(clock)));
 
         var entityData = new EntityData(
-                EntityIdentity.forEntity(linkRequest.getEntityName(), linkRequest.getEntityId()),
+                existingEntityInstance.getIdentity(),
                 inputMapper.mapAttributes(value));
         UpdateEventConsumer noOpConsumer = (app, consumerEntityData, predicate) -> {};
 
