@@ -30,11 +30,6 @@ public class EntityIdentity implements Serializable {
     public static EntityIdentity forEntity(EntityName entityName, EntityId entityId) {
         return new EntityIdentity(entityName, entityId, Version.unspecified());
     }
-
-    public static EntityIdentity forEntity(EntityName entityName, EntityId entityId, Version entityVersion) {
-        return new EntityIdentity(entityName, entityId, entityVersion);
-    }
-
     public String toString() {
         if(version instanceof UnspecifiedVersion) {
             return "Entity '%s' %s".formatted(entityName, entityId);
