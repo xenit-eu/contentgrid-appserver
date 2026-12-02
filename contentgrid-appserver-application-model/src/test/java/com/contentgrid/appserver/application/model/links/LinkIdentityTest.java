@@ -1,11 +1,13 @@
 package com.contentgrid.appserver.application.model.links;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.contentgrid.appserver.application.model.links.LinkIdentity.NamedLink;
 import java.net.URI;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 public class LinkIdentityTest {
 
@@ -19,19 +21,12 @@ public class LinkIdentityTest {
     }
 
     // Negative tests
-    @Test
-    void namedLink_emptyName_throws() {
-        assertThrows(IllegalArgumentException.class, () -> new NamedLink(URI.create("https://example.com/rels/lookup/"), ""));
-    }
 
-    @Test
-    void namedLink_blankName_throws() {
-        assertThrows(IllegalArgumentException.class, () -> new NamedLink(URI.create("https://example.com/rels/lookup/"), "   "));
-    }
-
-    @Test
-    void namdLink_nameWithTrailingSlash_throws() {
-        assertThrows(IllegalArgumentException.class, () -> new NamedLink(URI.create("https://example.com/rels/lookup/"), "actualInvalidLinkName/"));
+    @ParameterizedTest
+    @ValueSource(strings = {"", "   ", "actualInvalidLinkName/"})
+    void namedLink_throws(String nameValue) {
+        assertThatThrownBy(() -> new NamedLink(URI.create("https://example.com/rels/lookup/"), nameValue))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
 
