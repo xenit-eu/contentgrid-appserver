@@ -2,17 +2,17 @@ package com.contentgrid.appserver.application.model.json.validation;
 
 import com.contentgrid.appserver.application.model.json.exceptions.SchemaValidationException;
 import com.networknt.schema.InputFormat;
-import com.networknt.schema.JsonSchema;
-import com.networknt.schema.JsonSchemaFactory;
+import com.networknt.schema.Schema;
 import com.networknt.schema.SchemaLocation;
-import com.networknt.schema.SpecVersion.VersionFlag;
+import com.networknt.schema.SchemaRegistry;
+import com.networknt.schema.SpecificationVersion;
 import java.util.stream.Collectors;
 
 public class ApplicationSchemaValidator {
 
     /* package-private for testing */
-    static final JsonSchema schema = JsonSchemaFactory.getInstance(VersionFlag.V202012, builder -> builder.schemaMappers(
-                    schemaMappers -> schemaMappers.mapPrefix("https://contentgrid.cloud/schemas/", "classpath:/schemas/")))
+    static final Schema schema = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12, builder -> builder.schemaIdResolvers(
+                    schemaIdResolvers -> schemaIdResolvers.mapPrefix("https://contentgrid.cloud/schemas/", "classpath:/schemas/")))
             .getSchema(SchemaLocation.of("https://contentgrid.cloud/schemas/application-schema.json"));
 
 
