@@ -44,6 +44,11 @@ public class SingleDataEntryToDataEntryMapper implements AttributeMapper<DataEnt
             mapAttribute(path.withSuffix(attribute.getName()), attribute, inputData)
                     .ifPresent(dataEntry -> builder.item(attribute.getName().getValue(), dataEntry));
         }
-        return Optional.of(builder.build());
+        var result = builder.build();
+        if (result.size() == 0) {
+            // target attribute is not nested in this composite; leave it untouched
+            return Optional.empty();
+        }
+        return Optional.of(result);
     }
 }
