@@ -19,6 +19,6 @@ public class RelationTargetNotFoundException extends RuntimeException {
 
     @Override
     public String getMessage() {
-        return "Can not link item:\nRelationIdentity:%s".formatted(relation);
+        return "Can not link item:RelationIdentity:%s".formatted(relation);
     }
 }
