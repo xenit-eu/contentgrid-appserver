@@ -34,9 +34,11 @@ import com.contentgrid.appserver.query.engine.api.UpdateEventConsumer;
 import com.contentgrid.appserver.query.engine.api.UpdateResult;
 import com.contentgrid.appserver.query.engine.api.data.EntityCreateData;
 import com.contentgrid.appserver.query.engine.api.data.EntityData;
+import com.contentgrid.appserver.query.engine.api.data.EntityRevisionData;
 import com.contentgrid.appserver.query.engine.api.data.OffsetData;
 import com.contentgrid.appserver.query.engine.api.data.QueryPageData;
 import com.contentgrid.appserver.query.engine.api.data.RelationData;
+import com.contentgrid.appserver.query.engine.api.data.RevisionSliceData;
 import com.contentgrid.appserver.query.engine.api.data.SliceData;
 import com.contentgrid.appserver.query.engine.api.data.SortData;
 import com.contentgrid.appserver.query.engine.api.data.SortData.FieldSort;
@@ -103,6 +105,9 @@ public class JOOQQueryEngine implements QueryEngine {
 
     @NonNull
     private final JOOQCountStrategy countStrategy;
+
+    @NonNull
+    private final EntityHistoryStore historyStore;
 
     private static final JOOQThunkExpressionResolver RESOLVER = new JOOQThunkExpressionResolver();
 
@@ -204,6 +209,40 @@ public class JOOQQueryEngine implements QueryEngine {
             }
             return entityData;
         };
+    }
+
+    @Override
+    public RevisionSliceData findRevisions(@NonNull Application application, @NonNull EntityRequest entityRequest,
+            @NonNull ThunkExpression<Boolean> permitReadPredicate, @NonNull QueryPageData page)
+            throws QueryEngineException {
+        var entity = application.getRequiredEntityByName(entityRequest.getEntityName());
+        if (!entity.isVersioningEnabled()) {
+            // Versioning is opt-in: an entity that did not opt in has no revisions at all
+            return RevisionSliceData.builder().build();
+        }
+        return historyStore.findRevisions(application, entity, entityRequest.getEntityId(), permitReadPredicate, page);
+    }
+
+    @Override
+    public Optional<EntityRevisionData> findRevision(@NonNull Application application,
+            @NonNull EntityRequest entityRequest, long revisionNumber,
+            @NonNull ThunkExpression<Boolean> permitReadPredicate) throws QueryEngineException {
+        var entity = application.getRequiredEntityByName(entityRequest.getEntityName());
+        if (!entity.isVersioningEnabled()) {
+            return Optional.empty();
+        }
+        return historyStore.findRevision(application, entity, entityRequest.getEntityId(), revisionNumber,
+                permitReadPredicate);
+    }
+
+    @Override
+    public ItemCount countRevisions(@NonNull Application application, @NonNull EntityRequest entityRequest,
+            @NonNull ThunkExpression<Boolean> permitReadPredicate) throws QueryEngineException {
+        var entity = application.getRequiredEntityByName(entityRequest.getEntityName());
+        if (!entity.isVersioningEnabled()) {
+            return ItemCount.exact(0);
+        }
+        return historyStore.countRevisions(application, entity, entityRequest.getEntityId(), permitReadPredicate);
     }
 
     @Override
@@ -309,6 +348,10 @@ public class JOOQQueryEngine implements QueryEngine {
 
         assertPermission(application, insertedData.getIdentity().toRequest(), permitCreatePredicate);
 
+        if (entity.isVersioningEnabled()) {
+            historyStore.insertInitialRevision(application, entity, insertedData.getId());
+        }
+
         createEventConsumer.onEntityCreate(application, insertedData);
 
         return insertedData;
@@ -347,6 +390,11 @@ public class JOOQQueryEngine implements QueryEngine {
 
         var attributeFields = JOOQUtils.resolveAttributeFields(entity);
         var updatedFields = dslContext.newRecord(attributeFields);
+
+        if (entity.isVersioningEnabled()) {
+            // Serialize concurrent writers before reading the state that the snapshot is compared with
+            historyStore.lockCurrentRow(application, entity, id);
+        }
 
         for (var pair : EntityDataConverter.convert(data, entity)) {
             updatedFields.set(pair.field(), pair.value());
@@ -394,6 +442,10 @@ public class JOOQQueryEngine implements QueryEngine {
                 }
 
                 assertPermission(application, newValue.getIdentity().toRequest(), permitUpdatePredicate);
+            }
+
+            if (entity.isVersioningEnabled()) {
+                historyStore.insertUpdateRevision(application, entity, id, oldValue, newValue);
             }
 
             updateEventConsumer.onEntityUpdate(application, oldValue, newValue);

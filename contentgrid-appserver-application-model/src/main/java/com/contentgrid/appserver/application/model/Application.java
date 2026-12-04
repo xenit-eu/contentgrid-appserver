@@ -10,6 +10,7 @@ import com.contentgrid.appserver.application.model.propertypath.PropertyPathReso
 import com.contentgrid.appserver.application.model.settings.ApplicationSettings;
 import com.contentgrid.appserver.application.model.exceptions.DuplicateElementException;
 import com.contentgrid.appserver.application.model.exceptions.EntityDefinitionNotFoundException;
+import com.contentgrid.appserver.application.model.exceptions.InvalidArgumentModelException;
 import com.contentgrid.appserver.application.model.exceptions.InvalidEntityLinkException;
 import com.contentgrid.appserver.application.model.exceptions.InvalidSearchFilterException;
 import com.contentgrid.appserver.application.model.exceptions.RelationNotFoundException;
@@ -69,6 +70,12 @@ public class Application {
     public static final String APP_SERVER_VERSION = Application.class.getPackage().getImplementationVersion();
 
     /**
+     * The path segment that exposes the version history of an item. It is reserved at the item property position: a
+     * content attribute or relation endpoint may not use it, because the history routes would shadow it.
+     */
+    public static final String VERSION_HISTORY_PATH_SEGMENT = ".versions";
+
+    /**
      * Constructs an Application with the specified parameters.
      *
      * @param name the application name
@@ -118,8 +125,15 @@ public class Application {
             this.relations.add(relation);
         });
 
+        // Validating the reserved version history path at the item property position
+        this.entities.values().forEach(this::validateReservedItemPathSegments);
+        this.relations.forEach(this::validateReservedRelationPathSegments);
+
         // Validating entity search filters (happens here rather than in Entity because they might go across relations)
         this.entities.values().forEach(this::validateEntitySearchFilters);
+
+        // Validating versioning opt-in (happens here rather than in Entity because only an Application knows its relations)
+        this.entities.values().forEach(this::validateEntityVersioning);
 
         // Validating entity links (happens here rather than in Entity or EntityLink because they might go to a relation)
         this.entities.values().forEach(this::validateEntityLinks);
@@ -387,6 +401,44 @@ public class Application {
                     }
             }
         });
+    }
+
+    private void validateReservedItemPathSegments(Entity entity) {
+        entity.getContentAttributes().stream()
+                .filter(attribute -> VERSION_HISTORY_PATH_SEGMENT.equals(attribute.getPathSegment().getValue()))
+                .findFirst()
+                .ifPresent(attribute -> {
+                    throw new InvalidArgumentModelException(
+                            "Content attribute %s of entity %s cannot use the reserved path segment %s; it exposes the version history of an item"
+                                    .formatted(attribute.getName(), entity.getName(), VERSION_HISTORY_PATH_SEGMENT));
+                });
+    }
+
+    private void validateReservedRelationPathSegments(Relation relation) {
+        for (var endpoint : List.of(relation.getSourceEndPoint(), relation.getTargetEndPoint())) {
+            if (endpoint.getPathSegment() != null
+                    && VERSION_HISTORY_PATH_SEGMENT.equals(endpoint.getPathSegment().getValue())) {
+                throw new InvalidArgumentModelException(
+                        "Relation endpoint %s on entity %s cannot use the reserved path segment %s; it exposes the version history of an item"
+                                .formatted(endpoint.getName(), endpoint.getEntity(), VERSION_HISTORY_PATH_SEGMENT));
+            }
+        }
+    }
+
+    private void validateEntityVersioning(Entity entity) {
+        if (!entity.isVersioningEnabled()) {
+            return;
+        }
+        this.relations.stream()
+                .filter(relation -> relation.getSourceEndPoint().getEntity().equals(entity.getName())
+                        || relation.getTargetEndPoint().getEntity().equals(entity.getName()))
+                .findFirst()
+                .ifPresent(relation -> {
+                    throw new InvalidArgumentModelException(
+                            "Entity %s cannot enable versioning, because it is an endpoint of the relation between %s and %s; versioned entities cannot participate in relations"
+                                    .formatted(entity.getName(), relation.getSourceEndPoint().getEntity(),
+                                            relation.getTargetEndPoint().getEntity()));
+                });
     }
 
     private void validateEntityLinks(Entity entity) {

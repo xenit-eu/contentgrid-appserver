@@ -450,6 +450,15 @@ public class JOOQThunkExpressionResolver {
             this(new JOOQSymbolicReferenceResolver(application, entity.getName()));
         }
 
+        /**
+         * Creates a context that qualifies the columns of the entity with the given alias instead of a generated one.
+         *
+         * @param rootAlias the alias to qualify the columns of the entity with
+         */
+        public JOOQContext(@NonNull Application application, @NonNull Entity entity, @NonNull TableName rootAlias) {
+            this(new JOOQSymbolicReferenceResolver(application, entity.getName(), rootAlias));
+        }
+
         public TableName getRootTable() {
             return symbolicReferenceResolver.getRootEntity().getTable();
         }

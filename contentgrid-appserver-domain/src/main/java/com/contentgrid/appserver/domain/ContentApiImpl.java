@@ -68,6 +68,20 @@ public class ContentApiImpl implements ContentApi {
     }
 
     @Override
+    public Optional<Content> findRevision(@NonNull Application application, @NonNull EntityName entityName,
+            @NonNull EntityId id, long revisionNumber, @NonNull AttributeName attributeName,
+            @NonNull AuthorizationContext authorizationContext) {
+
+        return datamodelApi.findRevision(application, EntityRequest.forEntity(entityName, id), revisionNumber,
+                        authorizationContext)
+                // The domain maps every revision to its own InternalEntityInstance
+                .map(revision -> (InternalEntityInstance) revision.getEntity())
+                .map(entityData -> extractContent(application, entityData, attributeName))
+                .filter(content -> content.getContentId().isPresent())
+                .map(Content.class::cast);
+    }
+
+    @Override
     public Content update(@NonNull Application application, @NonNull EntityName entityName, @NonNull EntityId id,
             @NonNull AttributeName attributeName, @NonNull VersionConstraint versionConstraint,
             @NonNull DataEntry.FileDataEntry file, @NonNull AuthorizationContext authorizationContext

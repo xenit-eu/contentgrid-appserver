@@ -23,6 +23,31 @@ public interface ContentApi {
             @NonNull AuthorizationContext authorizationContext
     );
 
+    /**
+     * Finds the content of one historical revision of an entity.
+     * <p>
+     * The content is read from the snapshot of that revision, never from the current state of the entity. Only a
+     * revision that the caller may read is returned: both the current item and the historical state have to pass the
+     * entity's read policy.
+     *
+     * @param application the application context
+     * @param entityName the name of the entity to read
+     * @param id the id of the entity to read
+     * @param revisionNumber the number of the revision to read
+     * @param attributeName the name of the content attribute to read
+     * @param authorizationContext the authorization predicate and user information
+     * @return the content of the revision, or empty when the revision is not readable, does not exist or has no
+     * content in that attribute
+     */
+    Optional<Content> findRevision(
+            @NonNull Application application,
+            @NonNull EntityName entityName,
+            @NonNull EntityId id,
+            long revisionNumber,
+            @NonNull AttributeName attributeName,
+            @NonNull AuthorizationContext authorizationContext
+    );
+
     Content update(
             @NonNull Application application,
             @NonNull EntityName entityName,

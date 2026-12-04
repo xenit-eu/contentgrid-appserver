@@ -6,8 +6,11 @@ import com.contentgrid.appserver.application.model.i18n.UserLocales;
 import com.contentgrid.appserver.application.model.links.LinkIdentity.NamedLink;
 import com.contentgrid.appserver.application.model.values.EntityName;
 import com.contentgrid.appserver.domain.data.EntityInstance;
+import com.contentgrid.appserver.domain.data.EntityRevision;
 import com.contentgrid.appserver.domain.paging.ResultSlice;
 import com.contentgrid.appserver.domain.paging.cursor.EncodedCursorPagination;
+import com.contentgrid.appserver.domain.values.EntityIdentity;
+import com.contentgrid.appserver.domain.values.ItemCount;
 import com.contentgrid.appserver.domain.values.RelationIdentity;
 import com.contentgrid.appserver.rest.VersionConstraintArgumentResolver;
 import com.contentgrid.appserver.rest.entity.assembler.EntityDataRepresentationModelAssembler.EntityContext;
@@ -18,6 +21,7 @@ import com.contentgrid.appserver.rest.hal.links.EtagLink;
 import com.contentgrid.appserver.rest.hal.links.factory.LinkFactoryProvider;
 import com.contentgrid.appserver.rest.hal.links.factory.LinkFactoryProvider.CollectionParameters;
 import com.contentgrid.appserver.rest.hal.serializer.RenderAsLinkRelation;
+import com.contentgrid.hateoas.pagination.api.Slice;
 import com.contentgrid.hateoas.spring.pagination.SlicedResourcesAssembler;
 import com.contentgrid.hateoas.spring.server.RepresentationModelContextAssembler;
 import java.util.Collection;
@@ -60,6 +64,10 @@ public class EntityDataRepresentationModelAssembler implements RepresentationMod
 
         model.add(entityEtag != null ? new EtagLink(selfLink, entityEtag.toString()) : selfLink);
 
+        if (entity.isVersioningEnabled()) {
+            addVersionLinks(model, entityData.getIdentity(), context);
+        }
+
         for (var relation : context.application().getRelationsForSourceEntity(entity)) {
             if (relation.getSourceEndPoint().getLinkName() != null && relation.getSourceEndPoint().getPathSegment() != null) {
                 var relationIdentity = RelationIdentity.forRelation(entity.getName(), id, relation.getSourceEndPoint().getName());
@@ -99,6 +107,58 @@ public class EntityDataRepresentationModelAssembler implements RepresentationMod
                 .addTemplate(getDeleteTemplate());
     }
 
+    private void addVersionLinks(EntityDataRepresentationModel model, EntityIdentity identity, EntityContext context) {
+        model.add(context.linkFactoryProvider()
+                .toVersionHistory(identity)
+                .withRel(ContentGridLinkRelations.VERSION_HISTORY));
+
+        if (context.currentRevisionNumber() != null) {
+            model.add(context.linkFactoryProvider()
+                    .toVersion(identity, context.currentRevisionNumber())
+                    .withRel(ContentGridLinkRelations.CURRENT_VERSION));
+        }
+    }
+
+    /**
+     * Builds the read-only representation of one historical revision of an entity.
+     * <p>
+     * Its content links point at the files of that snapshot, so a file that was replaced or removed since then is
+     * still served from its own revision. The representation has no write templates and no relation links.
+     *
+     * @param revision the readable revision to represent
+     * @param context the context of the entity the revision belongs to
+     * @return the HAL representation of the historical item
+     */
+    public EntityDataRepresentationModel toHistoricalModel(EntityRevision revision, EntityContext context) {
+        var entity = context.application().getRequiredEntityByName(context.entityName());
+        var identity = EntityIdentity.forEntity(context.entityName(), revision.getEntity().getIdentity().getEntityId());
+        var revisionNumber = revision.getRevisionNumber();
+
+        var model = EntityDataRepresentationModel.from(revision.getEntity(), revision);
+
+        model.add(context.linkFactoryProvider()
+                .toVersion(identity, revisionNumber)
+                .withSelfRel());
+        model.add(context.linkFactoryProvider()
+                .toItem(identity)
+                .withRel(ContentGridLinkRelations.CURRENT_ITEM));
+        model.add(context.linkFactoryProvider()
+                .toProfile(entity.getName())
+                .withRel(IanaLinkRelations.PROFILE));
+
+        for (var content : entity.getContentAttributes()) {
+            if (revision.getEntity().getContentVersion(content).isEmpty()) {
+                // A file that is absent from this snapshot has no link, so it can not be confused with the current file
+                continue;
+            }
+            model.add(context.linkFactoryProvider()
+                    .toVersionContent(identity, revisionNumber, content.getName())
+                    .withRel(ContentGridLinkRelations.CONTENT));
+        }
+
+        return model;
+    }
+
     public CollectionModel<EntityDataRepresentationModel> toSlicedModel(ResultSlice slice, EntityContext context) {
         if (slice.current() instanceof EncodedCursorPagination pagination) {
             // use current pagination instead of pagination from request
@@ -132,8 +192,38 @@ public class EntityDataRepresentationModelAssembler implements RepresentationMod
         return result;
     }
 
+    /**
+     * Creates the context of a single item of an entity, without pagination and without a resolved current revision.
+     */
+    public EntityContext context(Application application, EntityName entityName, UserLocales userLocales,
+            LinkFactoryProvider linkFactoryProvider) {
+        return new EntityContext(
+                application,
+                entityName,
+                userLocales,
+                linkFactoryProvider,
+                MultiValueMap.fromSingleValue(Map.of()),
+                null,
+                null
+        );
+    }
+
     public RepresentationModelAssembler<EntityInstance, EntityDataRepresentationModel> withContext(Application application, EntityName entityName, UserLocales userLocales, LinkFactoryProvider linkFactoryProvider) {
-        return withContext(application, entityName, userLocales, linkFactoryProvider, MultiValueMap.fromSingleValue(Map.of()), null);
+        return withContext(application, entityName, userLocales, linkFactoryProvider, null);
+    }
+
+    /**
+     * @param currentRevisionNumber the revision number that matches the current state of the entity, or {@code null}
+     * when it is not resolved for this response
+     */
+    public RepresentationModelAssembler<EntityInstance, EntityDataRepresentationModel> withContext(
+            Application application,
+            EntityName entityName,
+            UserLocales userLocales,
+            LinkFactoryProvider linkFactoryProvider,
+            Long currentRevisionNumber
+    ) {
+        return withContext(application, entityName, userLocales, linkFactoryProvider, MultiValueMap.fromSingleValue(Map.of()), null, currentRevisionNumber);
     }
 
     public RepresentationModelAssembler<EntityInstance, EntityDataRepresentationModel> withContext(
@@ -144,13 +234,26 @@ public class EntityDataRepresentationModelAssembler implements RepresentationMod
             MultiValueMap<String, String> params,
             EncodedCursorPagination pagination
     ) {
+        return withContext(application, entityName, userLocales, linkFactoryProvider, params, pagination, null);
+    }
+
+    public RepresentationModelAssembler<EntityInstance, EntityDataRepresentationModel> withContext(
+            Application application,
+            EntityName entityName,
+            UserLocales userLocales,
+            LinkFactoryProvider linkFactoryProvider,
+            MultiValueMap<String, String> params,
+            EncodedCursorPagination pagination,
+            Long currentRevisionNumber
+    ) {
         return withContext(new EntityContext(
                 application,
                 entityName,
                 userLocales,
                 linkFactoryProvider,
                 params,
-                pagination
+                pagination,
+                currentRevisionNumber
         ));
     }
 
@@ -175,13 +278,21 @@ public class EntityDataRepresentationModelAssembler implements RepresentationMod
 
     private ItemCountPageMetadata getPageMetadata(ResultSlice slice) {
         int limit = slice.getLimit() != null ? slice.getLimit() : slice.getSize();
-        // Fake numbers because we lost page context in domain-layer
-        var pageMetadata = new PageMetadata(limit, 0, slice.getTotalItemCount().count());
-        var cursorMetadata = getCursorPageMetadata(slice);
-        return new ItemCountPageMetadata(pageMetadata, slice.getTotalItemCount(), cursorMetadata);
+        return getPageMetadata(limit, slice.getTotalItemCount(), slice);
     }
 
-    private CursorPageMetadata getCursorPageMetadata(ResultSlice slice) {
+    /**
+     * Builds the page metadata of a slice, for every collection that is assembled through a
+     * {@link SlicedResourcesAssembler}.
+     */
+    static ItemCountPageMetadata getPageMetadata(int limit, ItemCount totalItemCount, Slice<?> slice) {
+        // Fake numbers because we lost page context in domain-layer
+        var pageMetadata = new PageMetadata(limit, 0, totalItemCount.count());
+        var cursorMetadata = getCursorPageMetadata(slice);
+        return new ItemCountPageMetadata(pageMetadata, totalItemCount, cursorMetadata);
+    }
+
+    private static CursorPageMetadata getCursorPageMetadata(Slice<?> slice) {
         var nextCursor = slice.next()
                 .filter(EncodedCursorPagination.class::isInstance)
                 .map(EncodedCursorPagination.class::cast)
@@ -201,7 +312,8 @@ public class EntityDataRepresentationModelAssembler implements RepresentationMod
             UserLocales userLocales,
             LinkFactoryProvider linkFactoryProvider,
             MultiValueMap<String, String> params,
-            @With EncodedCursorPagination pagination
+            @With EncodedCursorPagination pagination,
+            Long currentRevisionNumber
     ) {
         HalFormsTemplateGenerator templateGenerator() {
             return new HalFormsTemplateGenerator(application, userLocales, linkFactoryProvider);

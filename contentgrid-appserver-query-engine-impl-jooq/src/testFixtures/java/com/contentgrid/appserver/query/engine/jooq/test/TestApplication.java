@@ -2,9 +2,11 @@ package com.contentgrid.appserver.query.engine.jooq.test;
 
 import com.contentgrid.appserver.query.engine.api.QueryEngine;
 import com.contentgrid.appserver.query.engine.api.TableCreator;
+import com.contentgrid.appserver.query.engine.jooq.EntityHistoryStore;
 import com.contentgrid.appserver.query.engine.jooq.JOOQQueryEngine;
 import com.contentgrid.appserver.query.engine.jooq.JOOQTableCreator;
 import com.contentgrid.appserver.query.engine.jooq.TransactionalQueryEngine;
+import com.contentgrid.appserver.query.engine.jooq.count.JOOQCountStrategy;
 import com.contentgrid.appserver.query.engine.jooq.count.JOOQTimedCountStrategy;
 import com.contentgrid.appserver.query.engine.jooq.resolver.AutowiredDSLContextResolver;
 import com.contentgrid.appserver.query.engine.jooq.resolver.DSLContextResolver;
@@ -36,13 +38,25 @@ public class TestApplication {
     }
 
     @Bean
-    public TableCreator jooqTableCreator(DSLContextResolver dslContextResolver) {
-        return new JOOQTableCreator(dslContextResolver);
+    public JOOQCountStrategy jooqCountStrategy() {
+        return new JOOQTimedCountStrategy(Duration.ofMillis(500));
     }
 
     @Bean
-    public JOOQQueryEngine jooqQueryEngine(DSLContextResolver dslContextResolver) {
-        return new JOOQQueryEngine(dslContextResolver, new JOOQTimedCountStrategy(Duration.ofMillis(500)));
+    public EntityHistoryStore entityHistoryStore(DSLContextResolver dslContextResolver,
+            JOOQCountStrategy countStrategy) {
+        return new EntityHistoryStore(dslContextResolver, countStrategy);
+    }
+
+    @Bean
+    public TableCreator jooqTableCreator(DSLContextResolver dslContextResolver, EntityHistoryStore entityHistoryStore) {
+        return new JOOQTableCreator(dslContextResolver, entityHistoryStore);
+    }
+
+    @Bean
+    public JOOQQueryEngine jooqQueryEngine(DSLContextResolver dslContextResolver, JOOQCountStrategy countStrategy,
+            EntityHistoryStore entityHistoryStore) {
+        return new JOOQQueryEngine(dslContextResolver, countStrategy, entityHistoryStore);
     }
 
     @Bean

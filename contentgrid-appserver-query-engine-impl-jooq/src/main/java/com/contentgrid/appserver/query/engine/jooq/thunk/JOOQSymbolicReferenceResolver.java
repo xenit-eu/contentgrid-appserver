@@ -71,9 +71,18 @@ class JOOQSymbolicReferenceResolver {
     public JOOQSymbolicReferenceResolver(
             Application application, EntityName entityName
     ) {
+        this(application, entityName, null);
+    }
+
+    /**
+     * @param rootAlias the name that qualifies the columns of the root entity, or {@code null} to generate an alias
+     */
+    public JOOQSymbolicReferenceResolver(
+            Application application, EntityName entityName, TableName rootAlias
+    ) {
         this.application = application;
         this.rootEntity = application.getRequiredEntityByName(entityName);
-        this.rootAlias = generateAlias(this.rootEntity);
+        this.rootAlias = rootAlias != null ? rootAlias : generateAlias(this.rootEntity);
         this.cache = new VariableNode("entity", this.rootAlias);
     }
 
@@ -100,7 +109,7 @@ class JOOQSymbolicReferenceResolver {
     }
 
     private JOOQSymbolicReferenceResolver newResolver() {
-        var result = new JOOQSymbolicReferenceResolver(this.application, this.rootEntity.getName());
+        var result = new JOOQSymbolicReferenceResolver(this.application, this.rootEntity.getName(), this.rootAlias);
         result.merge(this);
         return result;
     }

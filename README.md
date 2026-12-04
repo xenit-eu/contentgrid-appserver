@@ -100,6 +100,31 @@ configured on the appserver itself.
 | `contentgrid.appserver.query-engine.count.timeout` | Maximum time allowed for a count query before falling back to estimate. Accepts Spring `Duration` format (e.g. `500ms`, `5s`). | `500ms` | No |
 | `contentgrid.appserver.query-engine.bootstrap-tables` | Controls database table lifecycle on startup. `NONE` does nothing, `CREATE` creates tables, `CREATE_DROP` creates on start and drops on stop. | `NONE` | No |
 
+#### Entity versioning schema
+
+An entity with `"versioningEnabled": true` in the application blueprint keeps a typed revision history in a
+`<table>_history` table next to its current table. Every successful change copies the resulting current row into that
+table as one revision, in the same transaction; a metadata no-op or a rejected write adds no revision. The revision
+number is stored in `revision_number`, next to the server-generated `label` and `created_at`; these columns, together
+with the `entity_id` foreign key to the current row, are reserved. Because PostgreSQL silently truncates long
+identifiers, a versioned entity table name is limited to 55 bytes. Deleting the current row deletes its history
+through `ON DELETE CASCADE`.
+
+With `bootstrap-tables` set to `CREATE` or `CREATE_DROP`, the history tables are created and every existing current row
+receives revision 1 with label `Baseline`. That backfill is repeatable: restarting the Appserver does not create a
+second baseline and never rewrites existing revisions.
+
+Deployments that manage their schema with database migrations (the default `NONE`) must create the history table and its
+baseline revision in their deployment migration. When that did not happen, writes to the entity are refused instead of
+silently dropping revisions. Enabling versioning on a populated database therefore follows this sequence:
+
+1. Pause writes to the entity on all Appserver instances.
+2. Run the deployment migration: create `<table>_history` and backfill revision 1 with label `Baseline` from every
+   current row.
+3. Deploy the application model with `"versioningEnabled": true` and resume writes on version-aware instances only.
+
+Entities that are the endpoint of a relation cannot enable versioning; the application model rejects that.
+
 ### System
 
 These properties identify the running deployment and are used by both the actuator and event modules.
@@ -118,6 +143,88 @@ These properties identify the running deployment and are used by both the actuat
 | `contentgrid.events.webhook-config-url` | URL to fetch the webhook configuration from. | — | No |
 | `contentgrid.events.rabbitmq.routing-key` | RabbitMQ routing key used when publishing change events. | `contentgrid.events` | No |
 | `contentgrid.events.rabbitmq.enabled` | Whether RabbitMQ is enabled. | `true` | No |
+
+## Version history API
+
+An entity with `"versioningEnabled": true` advertises its read-only history through HAL links. Clients follow those
+links; the version URLs are not constructed by the client. Unversioned entities keep their current API and advertise
+no history. The `.versions` path segment is reserved at the item property position: an application model cannot use it
+as a content attribute or relation endpoint path segment.
+
+### Current item
+
+| Link relation | Present on | Description |
+|---|---|---|
+| `cg:version-history` | Current item of a versioned entity | The paginated history collection |
+| `cg:current-version` | Current item and every page of the history collection | The revision that matches the current state |
+
+`cg:current-version` may be absent when the caller may not read any revision of the item.
+
+### History collection
+
+`GET /{entityPathSegment}/{id}/.versions` returns a normal HAL page. The revisions are embedded under
+`cg:version`, newest first, and are filtered to the revisions the caller may read before paging and counting:
+
+```json
+{
+  "_links": {
+    "self": { "href": ".../company-invoices/{id}/.versions" },
+    "next": { "href": "...?_cursor=..." },
+    "cg:current-version": { "href": ".../company-invoices/{id}/.versions/3" }
+  },
+  "_embedded": {
+    "cg:version": [
+      {
+        "revisionNumber": 3,
+        "label": "Metadata updated",
+        "createdAt": "2025-11-27T16:20:00Z",
+        "_links": { "self": { "href": ".../company-invoices/{id}/.versions/3" } }
+      }
+    ]
+  },
+  "page": { "total_items_exact": 3 }
+}
+```
+
+`label` and `createdAt` are server-generated. An unknown item, or one without readable revisions, has an empty
+`cg:version` array. An entity without versioning returns `404`.
+
+### Historical item
+
+`GET /{entityPathSegment}/{id}/.versions/{revisionNumber}` returns the entity representation of that
+snapshot. Its attributes belong to the revision, the server-generated metadata is grouped under `revision`, and the
+usual links are resolved against the snapshot:
+
+```json
+{
+  "id": "...",
+  "billing_month": "2025-11",
+  "revision": { "revisionNumber": 1, "label": "Created", "createdAt": "2025-11-27T16:10:00Z" },
+  "_links": {
+    "self": { "href": ".../company-invoices/{id}/.versions/1" },
+    "cg:current-item": { "href": ".../company-invoices/{id}" },
+    "profile": { "href": ".../profile/company-invoices" },
+    "cg:content": [ { "name": "document", "href": ".../company-invoices/{id}/.versions/1/content/document" } ]
+  }
+}
+```
+
+There are no write templates, relation links or other mutation affordances. A content attribute that was absent from
+the snapshot has no `cg:content` link, and its content URL returns `404`; it never falls back to the current file.
+
+### Historical content
+
+`GET` and `HEAD` on `/{entityPathSegment}/{id}/.versions/{revisionNumber}/content/{contentPathSegment}`
+serve the bytes that belong to that revision with the same `Content-Type`, `Content-Disposition` filename and byte-range
+behaviour as the current content endpoint. A historical file has no `ETag`; the current item keeps its existing
+`ETag` and `If-Match` semantics.
+
+### Authorization
+
+Every history request requires read access to both the current item and the specific historical snapshot, evaluated
+with the entity's normal read policy against the snapshot metadata. A revision that fails either check is omitted from
+the collection and its counts, and its item and content URLs return `404`, so a denied revision does not reveal that it
+exists. All version URLs are read-only: `PUT`, `POST`, `PATCH` and `DELETE` return `405 Method Not Allowed`.
 
 ## Development
 

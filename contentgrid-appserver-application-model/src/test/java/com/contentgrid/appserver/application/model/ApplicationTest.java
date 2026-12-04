@@ -22,6 +22,7 @@ import com.contentgrid.appserver.application.model.attributes.flags.ReadOnlyFlag
 import com.contentgrid.appserver.application.model.exceptions.AttributeNotFoundException;
 import com.contentgrid.appserver.application.model.exceptions.DuplicateElementException;
 import com.contentgrid.appserver.application.model.exceptions.EntityDefinitionNotFoundException;
+import com.contentgrid.appserver.application.model.exceptions.InvalidArgumentModelException;
 import com.contentgrid.appserver.application.model.exceptions.InvalidEntityLinkException;
 import com.contentgrid.appserver.application.model.exceptions.InvalidSearchFilterException;
 import com.contentgrid.appserver.application.model.exceptions.RelationNotFoundException;
@@ -216,6 +217,98 @@ class ApplicationTest {
                         .linkName(INVOICE.getLinkName())
                         .build());
         assertThrows(DuplicateElementException.class, builder::build);
+    }
+
+    @Test
+    void application_rejectsVersionsContentPathSegment() {
+        var entity = INVOICE_BUILDER_FACTORY.get()
+                .attribute(ContentAttribute.builder()
+                        .name(AttributeName.of("versions"))
+                        .pathSegment(PathSegmentName.of(".versions"))
+                        .linkName(LinkName.of("versions"))
+                        .idColumn(ColumnName.of("versions__id"))
+                        .filenameColumn(ColumnName.of("versions__filename"))
+                        .mimetypeColumn(ColumnName.of("versions__mimetype"))
+                        .lengthColumn(ColumnName.of("versions__length"))
+                        .build())
+                .build();
+
+        assertThatThrownBy(() -> Application.builder()
+                .name(ApplicationName.of("reservedContentPathApplication"))
+                .entity(entity)
+                .build())
+                .isInstanceOf(InvalidArgumentModelException.class)
+                .hasMessageContaining(".versions");
+    }
+
+    @Test
+    void application_rejectsVersionsSourceRelationEndpointPathSegment() {
+        var relation = ManyToOneRelation.builder()
+                .sourceEndPoint(RelationEndPoint.builder()
+                        .entity(INVOICE.getName())
+                        .name(RelationName.of("versions"))
+                        .pathSegment(PathSegmentName.of(".versions"))
+                        .linkName(LinkName.of("versions"))
+                        .build())
+                .targetEndPoint(RelationEndPoint.builder()
+                        .entity(CUSTOMER.getName())
+                        .name(RelationName.of("invoices"))
+                        .pathSegment(PathSegmentName.of("invoices"))
+                        .linkName(LinkName.of("invoices"))
+                        .build())
+                .targetReference(ColumnName.of("customer_id"))
+                .build();
+
+        assertThatThrownBy(() -> Application.builder()
+                .name(ApplicationName.of("reservedSourceRelationPathApplication"))
+                .entity(INVOICE)
+                .entity(CUSTOMER)
+                .relation(relation)
+                .build())
+                .isInstanceOf(InvalidArgumentModelException.class)
+                .hasMessageContaining(".versions");
+    }
+
+    @Test
+    void application_rejectsVersionsTargetRelationEndpointPathSegment() {
+        var relation = ManyToOneRelation.builder()
+                .sourceEndPoint(RelationEndPoint.builder()
+                        .entity(INVOICE.getName())
+                        .name(RelationName.of("customer"))
+                        .pathSegment(PathSegmentName.of("customer"))
+                        .linkName(LinkName.of("customer"))
+                        .build())
+                .targetEndPoint(RelationEndPoint.builder()
+                        .entity(CUSTOMER.getName())
+                        .name(RelationName.of("versions"))
+                        .pathSegment(PathSegmentName.of(".versions"))
+                        .linkName(LinkName.of("versions"))
+                        .build())
+                .targetReference(ColumnName.of("customer_id"))
+                .build();
+
+        assertThatThrownBy(() -> Application.builder()
+                .name(ApplicationName.of("reservedTargetRelationPathApplication"))
+                .entity(INVOICE)
+                .entity(CUSTOMER)
+                .relation(relation)
+                .build())
+                .isInstanceOf(InvalidArgumentModelException.class)
+                .hasMessageContaining(".versions");
+    }
+
+    @Test
+    void application_acceptsOrdinaryContentAndRelationPathSegments() {
+        var application = Application.builder()
+                .name(ApplicationName.of("ordinaryPathSegmentsApplication"))
+                .entity(INVOICE)
+                .entity(CUSTOMER)
+                .relation(MANY_TO_ONE)
+                .build();
+
+        assertThat(INVOICE.getContentByPathSegment(PathSegmentName.of("content"))).isPresent();
+        assertThat(application.getRelationForPath(PathSegmentName.of("invoices"),
+                PathSegmentName.of("customer"))).isPresent();
     }
 
     @Test

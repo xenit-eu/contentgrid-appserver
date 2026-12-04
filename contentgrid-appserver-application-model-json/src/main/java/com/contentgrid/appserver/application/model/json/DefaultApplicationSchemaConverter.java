@@ -262,6 +262,7 @@ public class DefaultApplicationSchemaConverter implements ApplicationSchemaConve
                 .searchFilters(searchFilters)
                 .sortableFields(sortableFields)
                 .links(links)
+                .versioningEnabled(jsonEntity.isVersioningEnabled())
                 .build();
     }
 
@@ -656,6 +657,7 @@ public class DefaultApplicationSchemaConverter implements ApplicationSchemaConve
                 .map(this::toJsonSearchFilter).toList());
         jsonEntity.setSortableFields(entity.getSortableFields().stream().map(this::toJsonSortableField).toList());
         jsonEntity.setLinks(entity.getLinks().stream().map(this::toJsonEntityLink).toList());
+        jsonEntity.setVersioningEnabled(entity.isVersioningEnabled());
         return jsonEntity;
     }
 

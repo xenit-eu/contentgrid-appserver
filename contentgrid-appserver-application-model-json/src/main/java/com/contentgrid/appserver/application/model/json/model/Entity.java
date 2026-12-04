@@ -43,4 +43,7 @@ public class Entity {
 
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
     private List<EntityLink> links;
+
+    @JsonInclude(value = Include.NON_DEFAULT)
+    private boolean versioningEnabled;
 }
