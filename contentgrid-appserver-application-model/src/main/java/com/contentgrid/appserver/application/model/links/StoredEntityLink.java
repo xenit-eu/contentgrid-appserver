@@ -15,7 +15,7 @@ import lombok.experimental.FieldDefaults;
 @FieldDefaults(level = AccessLevel.PRIVATE, makeFinal = true)
 @Getter
 @EqualsAndHashCode(callSuper = true)
-final public class StoredEntityLink extends EntityLink {
+public final class StoredEntityLink extends EntityLink {
 
     @NonNull
     PathSegmentName pathSegment;

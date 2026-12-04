@@ -617,7 +617,7 @@ public class LinkRestControllerTest {
             for (Entry<String, Object> header : headers.entrySet()) {
                 requestBuilder.header(header.getKey(), header.getValue());
             }
-            var etag = mockMvc.perform(requestBuilder)
+            mockMvc.perform(requestBuilder)
                     .andExpect(status().isNoContent())
                     .andReturn()
                     .getResponse()

@@ -107,7 +107,7 @@ public class LinkRestController {
     }
 
     @GetMapping("/{entityName}/{entityId}/{*linkPath}")
-    public ResponseEntity<? extends Resource> getLink(
+    public ResponseEntity<Resource> getLink(
             Application application,
             @PathVariable PathSegmentName entityName,
             @PathVariable EntityId entityId,
@@ -140,25 +140,26 @@ public class LinkRestController {
 
         var responseEntityBuilder = ResponseEntity.ok()
                 .eTag(versionValidator.calculateETag(targetLinkVersion));
-        return maybeTargetLink.map(targetLink -> switch(targetLink) {
-            case ContentValue contentValue -> {
-                var content = contentValue.getContent();
-                var contentResource = ContentRangeUtil.toResource(content, httpHeaders);
-                var disposition = ContentDisposition.attachment();
-                if (content.getFilename() != null) {
-                    disposition.filename(content.getFilename(), StandardCharsets.UTF_8);
+        return maybeTargetLink.<ResponseEntity<Resource>>map(targetLink -> switch(targetLink) {
+                case ContentValue contentValue -> {
+                    var content = contentValue.getContent();
+                    var contentResource = ContentRangeUtil.toResource(content, httpHeaders);
+                    var disposition = ContentDisposition.attachment();
+                    if (content.getFilename() != null) {
+                        disposition.filename(content.getFilename(), StandardCharsets.UTF_8);
+                    }
+                    yield responseEntityBuilder.contentType(MediaType.parseMediaType(content.getMimeType()))
+                            .header(HttpHeaders.CONTENT_DISPOSITION, disposition.build().toString())
+                            .body(contentResource);
                 }
-                yield responseEntityBuilder
-                        .contentType(MediaType.parseMediaType(content.getMimeType()))
-                        .header(HttpHeaders.CONTENT_DISPOSITION, disposition.build().toString())
-                        .body(contentResource);
-            }
-            case TextValue textValue -> responseEntityBuilder
-                    .contentType(MediaType.TEXT_PLAIN)
-                    .body(new ByteArrayResource(textValue.getValue().getBytes()));
-        }).orElseThrow(() -> new ContentNotFoundException(
-                EntityIdentity.forEntity(entity.getName(), entityId),
-                storedLink.getStorage().getFirst()));
+                case TextValue textValue -> responseEntityBuilder.contentType(MediaType.TEXT_PLAIN)
+                        .body(new ByteArrayResource(textValue.getValue().getBytes()));
+            })
+            .orElseThrow(
+                    () -> new ContentNotFoundException(
+                        EntityIdentity.forEntity(entity.getName(), entityId),
+                        storedLink.getStorage().getFirst())
+            );
     }
 
     @SpecializedOnLinkType(type = StoredLinkType.TEXT, entityPathVariable = "entityName", linkPathVariable = "*linkPath")

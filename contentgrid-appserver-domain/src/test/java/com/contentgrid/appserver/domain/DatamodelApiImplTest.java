@@ -263,16 +263,6 @@ class DatamodelApiImplTest {
         return false;
     }
 
-    private static void assertOnlyLastModifiedUpdated(AttributeData data) {
-        assertThat(data.getName()).isEqualTo(INVOICE_AUDIT_METADATA.getName());
-        assertThat(subValueMatches(data, "last_modified_date", Instant.now(clock))).isTrue();
-        assertThat(((CompositeAttributeData) data).getAttributes())
-                .noneMatch(sub -> sub.getName().equals(AttributeName.of("created_by")))
-                .noneMatch(sub -> sub.getName().equals(AttributeName.of("created_date")))
-                .anyMatch(sub -> sub.getName().equals(AttributeName.of("last_modified_by"))
-                        && subValueMatches(sub, "name", AUDIT_USER.getName()));
-    }
-
     @BeforeEach
     void setup() {
         datamodelApi = new DatamodelApiImpl(
@@ -2496,7 +2486,8 @@ class DatamodelApiImplTest {
             setupDocumentLinksQuery();
 
             var result = datamodelApi.findLink(DOCUMENT_APPLICATION,
-                    LinkRequest.forLink(DOCUMENT.getName(), entityId, FTS_LINK.getIdentity()),
+                    LinkRequest.forLink(DOCUMENT.getName(), entityId, FTS_LINK.getIdentity())
+                            .withVersionConstraint(ftsVersion(entityId, EXTRACTION)),
                     AuthorizationContext.allowAll());
 
             assertThat(result).get()
@@ -2530,7 +2521,7 @@ class DatamodelApiImplTest {
 
             var result = datamodelApi.findLink(
                     DOCUMENT_APPLICATION,
-                    LinkRequest.forLink(DOCUMENT.getName(), entityId, PDF_RENDITION_LINK.getIdentity()),
+                    LinkRequest.forLink(DOCUMENT.getName(), entityId, FTS_LINK.getIdentity()),
                     AuthorizationContext.allowAll()
             );
 
