@@ -14,8 +14,8 @@ public class DenyPartialPutRequestHandlerInterceptor implements HandlerIntercept
             HttpServletResponse response,
             Object handler
     ) throws Exception {
-        if (request.getMethod().equalsIgnoreCase("PUT") && request.getHeader(HttpHeaders.RANGE) != null) {
-            throw new ForbiddenRequestHeaderException(HttpHeaders.RANGE);
+        if (request.getMethod().equalsIgnoreCase("PUT") && request.getHeader(HttpHeaders.CONTENT_RANGE) != null) {
+            throw new ForbiddenRequestHeaderException(HttpHeaders.CONTENT_RANGE);
         }
         return true;
     }
