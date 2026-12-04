@@ -213,14 +213,10 @@ public class LinkRestController {
                 .withVersionConstraint(versionConstraint);
 
         String filename = null;
-        if (requestBody != null) {
-            filename = requestBody.getFilename();
-        } else if (contentDisposition != null) {
-            try {
-                filename = ContentDisposition.parse(contentDisposition).getFilename();
-            } catch (IllegalArgumentException e) {
-                // ignore, filename stays null
-            }
+        try {
+            filename = ContentDisposition.parse(contentDisposition).getFilename();
+        } catch (IllegalArgumentException e) {
+            // ignore, filename stays null
         }
         InputStreamSupplier inputStreamSupplier = requestBody != null ? requestBody::getInputStream : InputStream::nullInputStream;
         var maybeNewValue = datamodelApi.updateLink(
