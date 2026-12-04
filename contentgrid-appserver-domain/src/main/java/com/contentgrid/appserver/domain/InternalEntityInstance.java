@@ -23,7 +23,7 @@ class InternalEntityInstance implements EntityInstance {
     EntityIdentity identity;
     SequencedMap<String, PlainDataEntry> data;
     Collection<EntityLinkData> links;
-    @Getter(value = AccessLevel.NONE)
+    @Getter(value = AccessLevel.PACKAGE)
     List<AttributeData> attributeData;
 
     /* package-private */ Optional<AttributeData> getByAttributeName(AttributeName attributeName) {
