@@ -16,9 +16,11 @@ import com.contentgrid.appserver.rest.data.conversion.StringDataEntryToLocalDate
 import com.contentgrid.appserver.rest.data.conversion.StringDataEntryToLongDataEntryConverter;
 import com.contentgrid.appserver.rest.entity.ContentRestController;
 import com.contentgrid.appserver.rest.entity.EntityRestController;
+import com.contentgrid.appserver.rest.entity.LinkRestController;
 import com.contentgrid.appserver.rest.entity.XToManyRelationRestController;
 import com.contentgrid.appserver.rest.entity.XToOneRelationRestController;
 import com.contentgrid.appserver.rest.entity.assembler.EntityDataRepresentationModelAssembler;
+import com.contentgrid.appserver.rest.filter.DenyPartialPutRequestHandlerInterceptor;
 import com.contentgrid.appserver.rest.filter.SingleRangeRequestServletFilter;
 import com.contentgrid.appserver.rest.hal.forms.HalFormsMediaTypeConfiguration;
 import com.contentgrid.appserver.rest.hal.links.ContentGridLinksConfiguration;
@@ -46,8 +48,10 @@ import org.springframework.hateoas.config.EnableHypermediaSupport.HypermediaType
 import org.springframework.hateoas.mediatype.MediaTypeConfigurationCustomizer;
 import org.springframework.hateoas.mediatype.hal.HalConfiguration;
 import org.springframework.hateoas.server.MethodLinkBuilderFactory;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.web.method.support.HandlerMethodArgumentResolver;
+import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 @Configuration(proxyBeanMethods = false)
@@ -62,6 +66,7 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
         DefaultApplicationNameExtractor.class,
         EntityDataRepresentationModelAssembler.class,
         EntityRestController.class,
+        LinkRestController.class,
         ProfileEntityRepresentationModelAssembler.class,
         ProfileRestController.class,
         RequestInputDataJacksonModule.class,
@@ -110,6 +115,16 @@ public class ContentGridRestConfiguration {
                     }
                 });
                 registry.addConverter(new VersionConstraintArgumentResolver());
+            }
+
+            @Override
+            public void addInterceptors(InterceptorRegistry registry) {
+                registry.addInterceptor(new DenyPartialPutRequestHandlerInterceptor())
+                        .includeHttpMethods(HttpMethod.PUT)
+                        .addPathPatterns(
+                                "/{entityName}/{id}/{propertyName}",
+                                "/{entityName}/{entityId}/{*linkPath}"
+                        );
             }
         };
     }

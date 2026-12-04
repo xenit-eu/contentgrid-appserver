@@ -14,7 +14,7 @@ import com.contentgrid.appserver.domain.paging.cursor.EncodedCursorPagination;
 import com.contentgrid.appserver.domain.values.EntityId;
 import com.contentgrid.appserver.domain.values.EntityIdentity;
 import com.contentgrid.appserver.domain.values.RelationIdentity;
-import com.contentgrid.appserver.rest.entity.DatamodelExtensionLinkRestController;
+import com.contentgrid.appserver.rest.entity.LinkRestController;
 import com.contentgrid.appserver.rest.entity.EntityRestController;
 import com.contentgrid.appserver.rest.profile.ProfileRestController;
 import com.contentgrid.appserver.rest.metadata.RootRestController;
@@ -33,6 +33,7 @@ import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.With;
 import org.springframework.hateoas.server.MethodLinkBuilderFactory;
+import org.springframework.http.HttpHeaders;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.util.UriTemplate;
@@ -292,12 +293,13 @@ public class LinkFactoryProvider {
             case StoredEntityLink storedEntityLink -> {
                 var pathSegments = storedEntityLink.getPathSegment();
                 yield Optional.of(
-                                linkTo(methodOn(DatamodelExtensionLinkRestController.class)
+                                linkTo(methodOn(LinkRestController.class)
                                         .getLink(
                                                 application,
                                                 entity.getPathSegment(),
                                                 entityIdentity.getEntityId(),
                                                 pathSegments,
+                                                HttpHeaders.EMPTY,
                                                 null,
                                                 null,
                                                 null,

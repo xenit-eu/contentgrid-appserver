@@ -17,7 +17,6 @@ import static com.contentgrid.appserver.application.model.fixtures.ModelTestFixt
 import static com.contentgrid.appserver.application.model.fixtures.ModelTestFixtures.PERSON_AGE;
 import static com.contentgrid.appserver.application.model.fixtures.ModelTestFixtures.PERSON_GENDER;
 import static com.contentgrid.appserver.application.model.fixtures.ModelTestFixtures.PERSON_NAME;
-import static com.contentgrid.appserver.application.model.fixtures.ModelTestFixtures.PERSON_PORTRAIT;
 import static com.contentgrid.appserver.application.model.fixtures.ModelTestFixtures.PERSON_TAGS;
 import static com.contentgrid.appserver.application.model.fixtures.ModelTestFixtures.PERSON_VAT;
 import static com.contentgrid.appserver.application.model.fixtures.ModelTestFixtures.PRODUCT;
@@ -262,16 +261,6 @@ class DatamodelApiImplTest {
             }
         }
         return false;
-    }
-
-    private static void assertOnlyLastModifiedUpdated(AttributeData data) {
-        assertThat(data.getName()).isEqualTo(INVOICE_AUDIT_METADATA.getName());
-        assertThat(subValueMatches(data, "last_modified_date", Instant.now(clock))).isTrue();
-        assertThat(((CompositeAttributeData) data).getAttributes())
-                .noneMatch(sub -> sub.getName().equals(AttributeName.of("created_by")))
-                .noneMatch(sub -> sub.getName().equals(AttributeName.of("created_date")))
-                .anyMatch(sub -> sub.getName().equals(AttributeName.of("last_modified_by"))
-                        && subValueMatches(sub, "name", AUDIT_USER.getName()));
     }
 
     @BeforeEach
@@ -764,14 +753,7 @@ class DatamodelApiImplTest {
                         new SimpleAttributeData<>(PERSON_VAT.getName(), "123456"),
                         new SimpleAttributeData<>(PERSON_AGE.getName(), null),
                         new SimpleAttributeData<>(PERSON_GENDER.getName(), null),
-                        new SimpleAttributeData<>(PERSON_TAGS.getName(), List.of()),
-                        CompositeAttributeData.builder()
-                                .name(PERSON_PORTRAIT.getName())
-                                .attribute(new SimpleAttributeData<>(PERSON_PORTRAIT.getId().getName(), null))
-                                .attribute(new SimpleAttributeData<>(PERSON_PORTRAIT.getFilename().getName(), null))
-                                .attribute(new SimpleAttributeData<>(PERSON_PORTRAIT.getMimetype().getName(), null))
-                                .attribute(new SimpleAttributeData<>(PERSON_PORTRAIT.getLength().getName(), null))
-                                .build()
+                        new SimpleAttributeData<>(PERSON_TAGS.getName(), List.of())
                 );
 
                 assertThat(createData.getRelations()).isEmpty();
@@ -2504,7 +2486,8 @@ class DatamodelApiImplTest {
             setupDocumentLinksQuery();
 
             var result = datamodelApi.findLink(DOCUMENT_APPLICATION,
-                    LinkRequest.forLink(DOCUMENT.getName(), entityId, FTS_LINK.getIdentity()),
+                    LinkRequest.forLink(DOCUMENT.getName(), entityId, FTS_LINK.getIdentity())
+                            .withVersionConstraint(ftsVersion(entityId, EXTRACTION)),
                     AuthorizationContext.allowAll());
 
             assertThat(result).get()
@@ -2538,7 +2521,7 @@ class DatamodelApiImplTest {
 
             var result = datamodelApi.findLink(
                     DOCUMENT_APPLICATION,
-                    LinkRequest.forLink(DOCUMENT.getName(), entityId, PDF_RENDITION_LINK.getIdentity()),
+                    LinkRequest.forLink(DOCUMENT.getName(), entityId, FTS_LINK.getIdentity()),
                     AuthorizationContext.allowAll()
             );
 

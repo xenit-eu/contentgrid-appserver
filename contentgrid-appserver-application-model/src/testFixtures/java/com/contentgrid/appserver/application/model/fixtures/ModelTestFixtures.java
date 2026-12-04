@@ -121,12 +121,11 @@ public class ModelTestFixtures {
 
     public static final ContentAttribute PERSON_PORTRAIT = ContentAttribute.builder()
             .name(AttributeName.of("portrait"))
-            .pathSegment(PathSegmentName.of("portrait"))
-            .linkName(LinkName.of("portrait"))
             .idColumn(ColumnName.of("portrait"))
             .filenameColumn(ColumnName.of("_portrait__filename"))
             .mimetypeColumn(ColumnName.of("portrait__mimetype"))
             .lengthColumn(ColumnName.of("portrait__length"))
+            .flag(IgnoredFlag.INSTANCE)
             .build();
 
     public static final SimpleAttribute PERSON_SUMMARY = SimpleAttribute.builder()
