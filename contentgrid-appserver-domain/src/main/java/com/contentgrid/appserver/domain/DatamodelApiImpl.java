@@ -567,10 +567,12 @@ public class DatamodelApiImpl implements DatamodelApi, EntityLinkApi {
                 FilterDataEntryMapper.omitMissing(),
                 // Updating a link must not modify the audit metadata of the entity
                 (attribute, input) -> input);
-        var existingEntityData = queryEngine.findById(application, linkRequest.toEntityRequest(), authorizationContext.predicate())
-                .orElseThrow(() -> new EntityIdNotFoundException(linkRequest.toEntityRequest()));
-        var maybeStoredLinkValue = mapAttributeDataToStoredValue(existingEntityData, application, linkRequest.getEntityName(),
-                linkRequest.getLinkIdentity(), targetLink.getStorage());
+        var maybeStoredLinkValue = mapAttributeDataToStoredValue(
+                new EntityData(existingEntityInstanceIdentity, existingEntityInstance.getAttributeData()),
+                application,
+                linkRequest.getEntityName(),
+                linkRequest.getLinkIdentity(),
+                targetLink.getStorage());
 
 
         // No stored value means the link data does not exist yet
