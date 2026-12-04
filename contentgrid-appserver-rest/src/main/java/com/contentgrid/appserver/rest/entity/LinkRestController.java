@@ -144,12 +144,6 @@ public class LinkRestController {
             case ContentValue contentValue -> {
                 var content = contentValue.getContent();
                 var contentResource = ContentRangeUtil.toResource(content, httpHeaders);
-                if (content.getMimeType() == null) {
-                    throw new ContentNotFoundException(
-                            EntityIdentity.forEntity(entity.getName(), entityId),
-                            storedLink.getStorage().getFirst());
-                }
-
                 var disposition = ContentDisposition.attachment();
                 if (content.getFilename() != null) {
                     disposition.filename(content.getFilename(), StandardCharsets.UTF_8);
