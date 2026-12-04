@@ -1077,14 +1077,14 @@ class ContentRestControllerTest {
 
             mockMvc.perform(put("/invoices/{instanceId}/content", invoiceId)
                             .contentType(INVOICE_CONTENT_FILE.getContentType())
-                            .header(HttpHeaders.RANGE, "bytes 0-3")
+                            .header(HttpHeaders.CONTENT_RANGE, "bytes 0-3")
                             .content("updated")) // replace 'test' with 'updated'
                     .andExpect(ProblemDetailsMockMvcMatchers.problemDetails()
                             .withStatusCode(HttpStatus.BAD_REQUEST)
                             .withType("https://contentgrid.cloud/problems/invalid-request/forbidden-header")
                             .withTitle("Forbidden request header")
-                            .withDetail("Request header 'Range' is not allowed")
-                            .withField("header", "Range")
+                            .withDetail("Request header 'Content-Range' is not allowed")
+                            .withField("header", "Content-Range")
                     );
 
             Mockito.verifyNoInteractions(contentStoreSpy);
