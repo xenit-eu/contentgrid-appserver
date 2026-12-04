@@ -95,9 +95,7 @@ public class ContentRestController {
             return null; // The response headers inside webRequest are modified as side effect
         }
 
-        var resource = ContentRangeUtil.toResource(
-                content,
-                ContentRangeUtil.parseRanges(httpHeaders));
+        var resource = ContentRangeUtil.toResource(content,httpHeaders);
 
         // Content-Type
         var contentType = MediaType.parseMediaType(content.getMimeType());
