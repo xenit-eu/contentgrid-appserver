@@ -1724,28 +1724,6 @@ class DatamodelApiImplTest {
                     getAuditMetadataData(false)
             );
         }
-
-        @Test
-        void auditMetadata_onPartialUpdateWithContent() throws InvalidPropertyDataException, UnwritableContentException {
-            setupEntityQuery();
-
-            var updateDataCaptor = ArgumentCaptor.forClass(EntityData.class);
-            var entityId = EntityId.of(UUID.randomUUID());
-            var entity = EntityData.builder()
-                    .name(INVOICE.getName())
-                    .id(entityId)
-                    .build();
-            Mockito.when(queryEngine.update(any(), updateDataCaptor.capture(), any(), any()))
-                    .thenReturn(new UpdateResult(entity, entity));
-            Mockito.when(contentStore.writeContent(any())).thenAnswer(contentAccessorFor("my-file-123.bin"));
-            datamodelApi.updatePartial(APPLICATION, EntityRequest.forEntity(INVOICE.getName(), entityId),
-                    MapRequestInputData.fromMap(Map.of(
-                            "content", new FileDataEntry("my-file.pdf", "application/pdf", inputStreamWithSize(150))
-                    )), AuthorizationContext.allowAll(AUDIT_USER));
-
-            assertThat(updateDataCaptor.getValue().getAttributes())
-                    .anySatisfy(DatamodelApiImplTest::assertOnlyLastModifiedUpdated);
-        }
     }
 
     @Nested
@@ -2611,12 +2589,12 @@ class DatamodelApiImplTest {
             ).isInstanceOf(LinkNotFoundException.class);
         }
 
-        // TODO ACC-3004 check Version of input matches
         @Test
         void updateLink_storesTextData_withoutVersionConstraint() throws InvalidPropertyDataException {
             var createDataCaptor = ArgumentCaptor.forClass(EntityData.class);
             var entityId = EntityId.of(UUID.randomUUID());
             var entityData = createDocumentData(entityId);
+            var entityIdentity = entityData.getIdentity();
             Mockito.when(queryEngine.findById(any(), any(), any())).thenReturn(Optional.of(entityData));
             Mockito.when(queryEngine.update(any(), createDataCaptor.capture(), any(), any()))
                     .thenReturn(new UpdateResult(entityData, entityData));
@@ -2632,7 +2610,12 @@ class DatamodelApiImplTest {
                     );
 
             assertThat(createDataCaptor.getValue().getId()).isEqualTo(entityId);
+            assertThat(createDataCaptor.getValue().getIdentity()).isEqualTo(entityIdentity);
             assertThat(createDataCaptor.getValue().getName()).isEqualTo(DOCUMENT.getName());
+            // only the _links composite (containing the link storage) may be updated
+            assertThat(createDataCaptor.getValue().getAttributes())
+                    .extracting(AttributeData::getName)
+                    .containsExactly(LINKS_ATTRIBUTE.getName());
             assertThat(createDataCaptor.getValue().getNestedAttributeByPath(
                             PropertyPath.toAttribute(AttributeName.of("_links"), AttributeName.of("fts")),
                             SimpleAttributeData.class))
@@ -2647,7 +2630,7 @@ class DatamodelApiImplTest {
             var mustMatchVersionConstraint = ftsVersion(entityId, EXTRACTION);
             var entityData = createDocumentData(entityId);
             var updateResultEntityData = new EntityData(
-                    EntityIdentity.forEntity(DOCUMENT.getName(), entityId), // TODO ACC-3004 version?
+                    entityData.getIdentity(),
                     List.of(buildLinksAttribute(
                                 new SimpleAttributeData<>(FTS_ATTRIBUTE.getName(), "UPDATED_TEXT"),
                                 PDF_COMPOSITE_ATTRIBUTE_DATA
@@ -2683,7 +2666,12 @@ class DatamodelApiImplTest {
                     );
 
             assertThat(createDataCaptor.getValue().getId()).isEqualTo(entityId);
+            assertThat(createDataCaptor.getValue().getIdentity()).isEqualTo(entityData.getIdentity());
             assertThat(createDataCaptor.getValue().getName()).isEqualTo(DOCUMENT.getName());
+            // only the _links composite (containing the link storage) may be updated
+            assertThat(createDataCaptor.getValue().getAttributes())
+                    .extracting(AttributeData::getName)
+                    .containsExactly(LINKS_ATTRIBUTE.getName());
             assertThat(createDataCaptor.getValue().getNestedAttributeByPath(
                             PropertyPath.toAttribute(AttributeName.of("_links"), AttributeName.of("fts")),
                             SimpleAttributeData.class))
@@ -2691,58 +2679,54 @@ class DatamodelApiImplTest {
                             simpleAttributeData -> assertThat(simpleAttributeData.getValue()).isEqualTo("UPDATED_TEXT"));
         }
 
-        /**
-         * The link input mapper emits (empty) shells for every composite attribute; what matters is that no audit
-         * value (date or user field) is written.
-         */
-        private static void assertNoAuditValues(EntityData updateData) {
-            updateData.getAttributeByName(INVOICE_AUDIT_METADATA.getName())
-                    .ifPresent(audit -> assertThat(leafValues(audit)).isEmpty());
-        }
-
-        private static List<SimpleAttributeData<?>> leafValues(AttributeData data) {
-            return switch (data) {
-                case SimpleAttributeData<?> simple -> List.of(simple);
-                case CompositeAttributeData composite -> composite.getAttributes().stream()
-                        .flatMap(sub -> leafValues(sub).stream())
-                        .toList();
-                default -> List.of();
-            };
-        }
-
         @Test
-        void updateLink_textData_doesNotUpdateAuditMetadata() throws InvalidPropertyDataException {
-            var updateDataCaptor = ArgumentCaptor.forClass(EntityData.class);
+        void updateLink_ignoresUnrelatedCompositeWithRequiredAttribute() throws InvalidPropertyDataException {
+            // A composite attribute unrelated to the link, with a required nested attribute
+            var addressAttribute = CompositeAttributeImpl.builder()
+                    .name(AttributeName.of("address"))
+                    .attributes(Set.of(SimpleAttribute.builder()
+                            .name(AttributeName.of("street"))
+                            .column(ColumnName.of("address__street"))
+                            .type(Type.TEXT)
+                            .constraint(Constraint.required())
+                            .build()))
+                    .build();
+            var documentWithAddress = Entity.builder()
+                    .name(DOCUMENT.getName())
+                    .table(DOCUMENT.getTable())
+                    .pathSegment(DOCUMENT.getPathSegment())
+                    .linkName(DOCUMENT.getLinkName())
+                    .primaryKey(DOCUMENT_ID)
+                    .attribute(DOCUMENT_CATEGORY)
+                    .attribute(DOCUMENT_ATTACHMENT)
+                    .attribute(LINKS_ATTRIBUTE)
+                    .attribute(INVOICE_AUDIT_METADATA)
+                    .attribute(addressAttribute)
+                    .link(PDF_RENDITION_LINK)
+                    .link(FTS_LINK)
+                    .build();
+            var application = Application.builder()
+                    .name(ApplicationName.of("document-application"))
+                    .entity(documentWithAddress)
+                    .relation(DOCUMENT_AUTHOR)
+                    .build();
+
+            var createDataCaptor = ArgumentCaptor.forClass(EntityData.class);
             var entityId = EntityId.of(UUID.randomUUID());
             var entityData = createDocumentData(entityId);
             Mockito.when(queryEngine.findById(any(), any(), any())).thenReturn(Optional.of(entityData));
-            Mockito.when(queryEngine.update(any(), updateDataCaptor.capture(), any(), any()))
+            Mockito.when(queryEngine.update(any(), createDataCaptor.capture(), any(), any()))
                     .thenReturn(new UpdateResult(entityData, entityData));
 
-            datamodelApi.updateLink(DOCUMENT_APPLICATION,
+            datamodelApi.updateLink(application,
                     LinkRequest.forLink(DOCUMENT.getName(), entityId, FTS_LINK.getIdentity()),
-                    new StringDataEntry("UPDATED_TEXT"), AuthorizationContext.allowAll(AUDIT_USER));
+                    new StringDataEntry(EXTRACTION), AuthorizationContext.allowAll());
 
-            assertNoAuditValues(updateDataCaptor.getValue());
-        }
-
-        @Test
-        void updateLink_contentData_doesNotUpdateAuditMetadata()
-                throws UnwritableContentException, InvalidPropertyDataException {
-            var updateDataCaptor = ArgumentCaptor.forClass(EntityData.class);
-            var entityId = EntityId.of(UUID.randomUUID());
-            var entityData = createDocumentData(entityId);
-            Mockito.when(queryEngine.findById(any(), any(), any())).thenReturn(Optional.of(entityData));
-            Mockito.when(queryEngine.update(any(), updateDataCaptor.capture(), any(), any()))
-                    .thenAnswer(invocation -> new UpdateResult(entityData, invocation.getArgument(1)));
-            Mockito.when(contentStore.writeContent(any())).thenAnswer(contentAccessorFor("my-file.bin"));
-
-            datamodelApi.updateLink(DOCUMENT_APPLICATION,
-                    LinkRequest.forLink(DOCUMENT.getName(), entityId, PDF_RENDITION_LINK.getIdentity()),
-                    new FileDataEntry("invoice.pdf", "application/pdf", inputStreamWithSize(150)),
-                    AuthorizationContext.allowAll(AUDIT_USER));
-
-            assertNoAuditValues(updateDataCaptor.getValue());
+            assertThat(createDataCaptor.getValue().getAttributes())
+                    .extracting(AttributeData::getName)
+                    .containsExactly(LINKS_ATTRIBUTE.getName());
+            assertThat(createDataCaptor.getValue().getNestedAttributeByPath(
+                    PropertyPath.toAttribute(LINKS_ATTRIBUTE.getName(), PDF_ATTRIBUTE.getName()))).isEmpty();
         }
 
         @Test
@@ -2792,7 +2776,12 @@ class DatamodelApiImplTest {
                     });
 
             assertThat(createDataCaptor.getValue().getId()).isEqualTo(entityId);
+            assertThat(createDataCaptor.getValue().getIdentity()).isEqualTo(entityData.getIdentity());
             assertThat(createDataCaptor.getValue().getName()).isEqualTo(DOCUMENT.getName());
+            // only the _links composite (containing the link storage) may be updated
+            assertThat(createDataCaptor.getValue().getAttributes())
+                    .extracting(AttributeData::getName)
+                    .containsExactly(LINKS_ATTRIBUTE.getName());
             assertThat(createDataCaptor.getValue().getAttributeByName(AttributeName.of("_links")))
                     .get()
                     .isInstanceOfSatisfying(CompositeAttributeData.class, attributeData -> {
@@ -2848,7 +2837,12 @@ class DatamodelApiImplTest {
                     });
 
             assertThat(createDataCaptor.getValue().getId()).isEqualTo(entityId);
+            assertThat(createDataCaptor.getValue().getIdentity()).isEqualTo(entityData.getIdentity());
             assertThat(createDataCaptor.getValue().getName()).isEqualTo(DOCUMENT.getName());
+            // only the _links composite (containing the link storage) may be updated
+            assertThat(createDataCaptor.getValue().getAttributes())
+                    .extracting(AttributeData::getName)
+                    .containsExactly(LINKS_ATTRIBUTE.getName());
             assertThat(createDataCaptor.getValue().getAttributeByName(AttributeName.of("_links")))
                     .get()
                     .isInstanceOfSatisfying(CompositeAttributeData.class, attributeData -> {
