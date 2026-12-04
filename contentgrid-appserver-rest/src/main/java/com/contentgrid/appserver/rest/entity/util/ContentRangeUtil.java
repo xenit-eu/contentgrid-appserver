@@ -49,4 +49,8 @@ public class ContentRangeUtil {
 
         return new ContentResource(content.withByteRange(start, end));
     }
+
+    public Resource toResource(Content content, HttpHeaders httpHeaders) {
+        return toResource(content, parseRanges(httpHeaders));
+    }
 }

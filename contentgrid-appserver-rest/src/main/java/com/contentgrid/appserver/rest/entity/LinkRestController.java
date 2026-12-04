@@ -143,10 +143,7 @@ public class LinkRestController {
         return maybeTargetLink.map(targetLink -> switch(targetLink) {
             case ContentValue contentValue -> {
                 var content = contentValue.getContent();
-                var contentResource = ContentRangeUtil.toResource(
-                        contentValue.getContent(),
-                        ContentRangeUtil.parseRanges(httpHeaders)
-                );
+                var contentResource = ContentRangeUtil.toResource(content, httpHeaders);
                 if (content.getMimeType() == null) {
                     throw new ContentNotFoundException(
                             EntityIdentity.forEntity(entity.getName(), entityId),

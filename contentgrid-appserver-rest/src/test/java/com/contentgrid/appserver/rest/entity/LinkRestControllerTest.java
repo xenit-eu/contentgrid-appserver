@@ -38,6 +38,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
@@ -389,6 +390,19 @@ public class LinkRestControllerTest {
                     Arguments.argumentSet("getTextLink", SUMMARY_LINK_PATH, (LinkSeeding) LinkRestControllerTest::seedSummary),
                     Arguments.argumentSet("getContentLink", PORTRAIT_LINK_PATH, (LinkSeeding) LinkRestControllerTest::seedPortrait)
             );
+        }
+
+        @Test
+        void test_onContentLink_withRangeHeader_returns206PartialContent() throws Exception {
+            var personUrl = createPerson();
+            seedPortrait(personUrl);
+
+            mockMvc.perform(get(personUrl + PORTRAIT_LINK_PATH).header(HttpHeaders.RANGE, "bytes=0-4"))
+                    .andExpect(status().isPartialContent())
+                    .andExpect(header().exists(HttpHeaders.ETAG))
+                    .andExpect(header().string(HttpHeaders.CONTENT_RANGE, "bytes 0-4/13"))
+                    .andExpect(content().contentType(PORTRAIT_CONTENT_FILE.getContentType()))
+                    .andExpect(content().bytes(Arrays.copyOf(PORTRAIT_CONTENT_BYTES, 5)));
         }
     }
 
