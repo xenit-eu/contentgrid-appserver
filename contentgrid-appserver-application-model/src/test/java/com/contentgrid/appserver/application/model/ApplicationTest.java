@@ -761,21 +761,8 @@ class ApplicationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"vat", "tags", "owner", "auditing"})
-    void application_ownedLinkWithOwnerLinkOnNonContentAttribute(String owner) {
-        var entity = entityWithOwnedLink(owner, "https://example.com/lookup?src=%{owner.link}");
-
-        assertThrows(InvalidEntityLinkException.class, () -> {
-            Application.builder()
-                    .name(ApplicationName.of("test-app"))
-                    .entity(entity)
-                    .build();
-        });
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"attachments", "pdf", "attachments.hidden_content"})
-    void application_ownedLinkWithOwnerLinkOnNonExposedContentAttribute(String owner) {
+    @ValueSource(strings = {"vat", "tags", "owner", "auditing", "attachments", "pdf", "attachments.hidden_content"})
+    void application_ownedLinkWithOwnerLink(String owner) {
         var entity = entityWithOwnedLink(owner, "https://example.com/lookup?src=%{owner.link}");
 
         assertThrows(InvalidEntityLinkException.class, () -> {

@@ -5,7 +5,7 @@ import java.net.URI;
 import lombok.Builder;
 import lombok.NonNull;
 
-final public class PlainEntityLink extends EntityLink {
+public final class PlainEntityLink extends EntityLink {
 
     @Builder
     public PlainEntityLink(

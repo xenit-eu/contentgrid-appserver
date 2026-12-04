@@ -509,7 +509,7 @@ public class DatamodelApiImpl implements DatamodelApi, EntityLinkApi {
             @NonNull LinkIdentity linkIdentity,
             @NonNull AttributePath attributePath) {
         return entityData.getNestedAttributeByPath(attributePath)
-                .flatMap((attributeData) -> {
+                .flatMap(attributeData -> {
                     var attribute = application
                             .getPropertyPathResolver()
                             .resolveAttribute(entityName, attributePath)
