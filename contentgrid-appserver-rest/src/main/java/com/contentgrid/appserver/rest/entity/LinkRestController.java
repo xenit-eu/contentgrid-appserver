@@ -209,13 +209,17 @@ public class LinkRestController {
         var linkRequest = LinkRequest.forLink(entity.getName(), entityId, storedLink.getIdentity())
                 .withVersionConstraint(versionConstraint);
 
-        String filename = null;
-        try {
-            filename = ContentDisposition.parse(contentDisposition).getFilename();
-        } catch (IllegalArgumentException e) {
-            // ignore, filename stays null
-        }
+        String filename = requestBody != null ? requestBody.getFilename() : null;
         InputStreamSupplier inputStreamSupplier = requestBody != null ? requestBody::getInputStream : InputStream::nullInputStream;
+        if (filename == null && contentDisposition != null) {
+            // Failed to read filename from requestBody, try to read it from content-disposition
+            try {
+                var parsed = ContentDisposition.parse(contentDisposition);
+                filename = parsed.getFilename();
+            } catch (IllegalArgumentException e) {
+                // ignore, filename stays null
+            }
+        }
         var maybeNewValue = datamodelApi.updateLink(
                 application,
                 linkRequest,
