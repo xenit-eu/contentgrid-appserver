@@ -52,6 +52,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
 import java.util.UUID;
+import java.util.function.BiConsumer;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -1618,6 +1619,40 @@ class EntityRestControllerTest {
                             .withDetail("Query parameter '_size' is not valid: Value must be between 1 and 1000")
                             .withField("query_parameter", "_size")
                             .withField("format_error", "Value must be between 1 and 1000")
+                    );
+        }
+
+        @Test
+        void testListEntityInstances_withIncludeHighlights() throws Exception {
+            for (var i = 0; i < 100; i++) {
+                createProduct(i);
+            }
+
+            var page = mockMvc.perform(get("/products?_include=highlight&_size=10")
+                    .accept(MediaTypes.HAL_JSON))
+                    .andExpect(status().isOk())
+                    .andReturn()
+                    .getResponse();
+            // Following the next link should succeed
+            var secondLink = jsonMapper.readTree(page.getContentAsString()).at("/_links/next/href").asString();
+            var secondPage = mockMvc.perform(get(secondLink).accept(MediaTypes.HAL_JSON))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$._links.self.href", containsString("_include=highlight")))
+                    .andExpect(jsonPath("$._links.prev.href", containsString("_include=highlight")))
+                    .andExpect(jsonPath("$._links.next.href", containsString("_include=highlight")))
+                    .andReturn()
+                    .getResponse();
+        }
+
+        @Test
+        void testListEntityInstances_withUnknownIncludeParameter() throws Exception {
+            mockMvc.perform(get("/products?_include=nonsense").accept(MediaTypes.HAL_JSON))
+                    .andExpect(ProblemDetailsMockMvcMatchers.problemDetails()
+                            .withStatusCode(HttpStatus.BAD_REQUEST)
+                            .withType("https://contentgrid.cloud/problems/invalid-query-parameter/includes/format")
+                            .withTitle("Includes query parameter has an invalid format")
+                            .withField("query_parameter", "_include")
+                            .withField("format_error", f -> assertThat(f).isNotNull())
                     );
         }
     }
