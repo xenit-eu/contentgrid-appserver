@@ -51,6 +51,7 @@ import com.contentgrid.appserver.domain.data.validation.RelationRequiredValidati
 import com.contentgrid.appserver.domain.data.validation.RequiredAttributeConstraintValidator;
 import com.contentgrid.appserver.domain.data.validation.TextSetValidator;
 import com.contentgrid.appserver.domain.data.validation.ValidationExceptionCollector;
+import com.contentgrid.appserver.domain.include.Includes;
 import com.contentgrid.appserver.domain.paging.PageBasedPagination;
 import com.contentgrid.appserver.domain.paging.ResultSlice;
 import com.contentgrid.appserver.domain.paging.cursor.CursorCodec;
@@ -185,6 +186,7 @@ public class DatamodelApiImpl implements DatamodelApi, EntityLinkApi {
     @Override
     public ResultSlice findAll(@NonNull Application application, @NonNull Entity entity,
             @NonNull Map<String, List<String>> params, @NonNull EncodedCursorPagination pagination,
+            @NonNull Includes includes,
             @NonNull AuthorizationContext authorizationContext
     )
             throws InvalidThunkExpressionException {

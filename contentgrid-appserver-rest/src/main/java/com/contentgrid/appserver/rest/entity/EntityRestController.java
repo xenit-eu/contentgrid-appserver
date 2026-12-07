@@ -92,7 +92,7 @@ public class EntityRestController {
         paramsWithoutControlOptions.remove(IncludesArgumentResolver.INCLUDE_NAME);
 
         var entity = getEntityOrThrow(application, entityName);
-        var results = datamodelApi.findAll(application, entity, paramsWithoutControlOptions, pagination,
+        var results = datamodelApi.findAll(application, entity, paramsWithoutControlOptions, pagination, includes,
                 authorizationContext);
 
         return assembler.withContext(application, entity.getName(), userLocales, linkFactoryProvider, paramsWithoutControlOptions, pagination, includes)

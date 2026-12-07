@@ -91,6 +91,7 @@ import com.contentgrid.appserver.domain.data.validation.AllowedValuesConstraintV
 import com.contentgrid.appserver.domain.data.validation.ContentMissingInvalidDataException;
 import com.contentgrid.appserver.domain.data.validation.DuplicateElementInvalidDataException;
 import com.contentgrid.appserver.domain.data.validation.RequiredConstraintViolationInvalidDataException;
+import com.contentgrid.appserver.domain.include.Includes;
 import com.contentgrid.appserver.domain.paging.PageBasedPagination;
 import com.contentgrid.appserver.domain.paging.cursor.CursorCodec;
 import com.contentgrid.appserver.domain.paging.cursor.CursorCodec.CursorContext;
@@ -1727,7 +1728,7 @@ class DatamodelApiImplTest {
 
             // cursor `null` -> first page
             var firstPage = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS,
-                    new EncodedCursorPagination(null, 20, SortData.unsorted()), AuthorizationContext.allowAll());
+                    new EncodedCursorPagination(null, 20, SortData.unsorted()), Includes.none(), AuthorizationContext.allowAll());
             assertEquals(100.0, getAmount(firstPage.getContent().getFirst()));
             assertEquals(2000.0, getAmount(firstPage.getContent().getLast()));
 
@@ -1738,7 +1739,7 @@ class DatamodelApiImplTest {
             EncodedCursorPagination nextPageRequest = (EncodedCursorPagination) firstPage.getControls().next()
                     .orElseThrow();
 
-            var secondPage = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS, nextPageRequest,
+            var secondPage = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS, nextPageRequest, Includes.none(),
                     AuthorizationContext.allowAll());
             assertEquals(2100.0, getAmount(secondPage.getContent().getFirst()));
             assertEquals(4000.0, getAmount(secondPage.getContent().getLast()));
@@ -1748,7 +1749,7 @@ class DatamodelApiImplTest {
 
             nextPageRequest = (EncodedCursorPagination) secondPage.next().orElseThrow();
 
-            var thirdPage = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS, nextPageRequest,
+            var thirdPage = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS, nextPageRequest, Includes.none(),
                     AuthorizationContext.allowAll());
             assertEquals(4100.0, getAmount(thirdPage.getContent().getFirst()));
             assertEquals(6000.0, getAmount(thirdPage.getContent().getLast()));
@@ -1764,7 +1765,7 @@ class DatamodelApiImplTest {
 
             // cursor `null` -> first page
             var firstPage = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS,
-                    new EncodedCursorPagination(null, 50, SortData.unsorted()), AuthorizationContext.allowAll());
+                    new EncodedCursorPagination(null, 50, SortData.unsorted()), Includes.none(), AuthorizationContext.allowAll());
             assertEquals(100.0, getAmount(firstPage.getContent().getFirst()));
             assertEquals(5000.0, getAmount(firstPage.getContent().getLast()));
 
@@ -1775,7 +1776,7 @@ class DatamodelApiImplTest {
             EncodedCursorPagination nextPageRequest = (EncodedCursorPagination) firstPage.getControls().next()
                     .orElseThrow();
 
-            var secondPage = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS, nextPageRequest,
+            var secondPage = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS, nextPageRequest, Includes.none(),
                     AuthorizationContext.allowAll());
             assertEquals(5_100.0, getAmount(secondPage.getContent().getFirst()));
             assertEquals(10_000.0, getAmount(secondPage.getContent().getLast()));
@@ -1785,7 +1786,7 @@ class DatamodelApiImplTest {
 
             nextPageRequest = (EncodedCursorPagination) secondPage.next().orElseThrow();
 
-            var thirdPage = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS, nextPageRequest,
+            var thirdPage = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS, nextPageRequest, Includes.none(),
                     AuthorizationContext.allowAll());
             assertEquals(10_100.0, getAmount(thirdPage.getContent().getFirst()));
             assertEquals(15_000.0, getAmount(thirdPage.getContent().getLast()));
@@ -1807,7 +1808,7 @@ class DatamodelApiImplTest {
 
             // cursor `null` -> first page
             var firstPage = datamodelApi.findAll(APPLICATION, INVOICE, Map.of("confidentiality", List.of("public")),
-                    new EncodedCursorPagination(null, 20, SortData.unsorted()), AuthorizationContext.allowAll());
+                    new EncodedCursorPagination(null, 20, SortData.unsorted()), Includes.none(), AuthorizationContext.allowAll());
             assertEquals(100.0, getAmount(firstPage.getContent().getFirst()));
             assertEquals(3900.0, getAmount(firstPage.getContent().getLast()));
 
@@ -1816,14 +1817,14 @@ class DatamodelApiImplTest {
                     .orElseThrow();
 
             var secondPage = datamodelApi.findAll(APPLICATION, INVOICE, Map.of("confidentiality", List.of("public")),
-                    nextPageRequest, AuthorizationContext.allowAll());
+                    nextPageRequest, Includes.none(), AuthorizationContext.allowAll());
             assertEquals(4100.0, getAmount(secondPage.getContent().getFirst()));
             assertEquals(7900.0, getAmount(secondPage.getContent().getLast()));
 
             nextPageRequest = (EncodedCursorPagination) secondPage.getControls().next().orElseThrow();
 
             var thirdPage = datamodelApi.findAll(APPLICATION, INVOICE, Map.of("confidentiality", List.of("public")),
-                    nextPageRequest, AuthorizationContext.allowAll());
+                    nextPageRequest, Includes.none(), AuthorizationContext.allowAll());
             assertEquals(8100.0, getAmount(thirdPage.getContent().getFirst()));
             assertEquals(11900.0, getAmount(thirdPage.getContent().getLast()));
         }
@@ -1839,7 +1840,7 @@ class DatamodelApiImplTest {
 
             // cursor `null` -> first page
             var firstPage = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS,
-                    new EncodedCursorPagination(null, 20, sort), AuthorizationContext.allowAll());
+                    new EncodedCursorPagination(null, 20, sort), Includes.none(), AuthorizationContext.allowAll());
             assertEquals(100_000_000.0, getAmount(firstPage.getContent().getFirst()));
             assertEquals(99_998_100.0, getAmount(firstPage.getContent().getLast()));
 
@@ -1847,14 +1848,14 @@ class DatamodelApiImplTest {
             EncodedCursorPagination nextPageRequest = (EncodedCursorPagination) firstPage.getControls().next()
                     .orElseThrow();
 
-            var secondPage = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS, nextPageRequest,
+            var secondPage = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS, nextPageRequest, Includes.none(),
                     AuthorizationContext.allowAll());
             assertEquals(99_998_000.0, getAmount(secondPage.getContent().getFirst()));
             assertEquals(99_996_100.0, getAmount(secondPage.getContent().getLast()));
 
             nextPageRequest = (EncodedCursorPagination) secondPage.getControls().next().orElseThrow();
 
-            var thirdPage = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS, nextPageRequest,
+            var thirdPage = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS, nextPageRequest, Includes.none(),
                     AuthorizationContext.allowAll());
             assertEquals(99_996_000.0, getAmount(thirdPage.getContent().getFirst()));
             assertEquals(99_994_100.0, getAmount(thirdPage.getContent().getLast()));
@@ -1870,29 +1871,29 @@ class DatamodelApiImplTest {
 
             // cursor `null` -> first page
             var startPage = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS,
-                    new EncodedCursorPagination(null, 20, SortData.unsorted()), AuthorizationContext.allowAll());
+                    new EncodedCursorPagination(null, 20, SortData.unsorted()), Includes.none(), AuthorizationContext.allowAll());
 
             // Navigate to third page (next page is tested in other tests)
             var secondPage = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS,
-                    (EncodedCursorPagination) startPage.next().orElseThrow(), AuthorizationContext.allowAll());
+                    (EncodedCursorPagination) startPage.next().orElseThrow(), Includes.none(), AuthorizationContext.allowAll());
             var thirdPage = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS,
-                    (EncodedCursorPagination) secondPage.next().orElseThrow(), AuthorizationContext.allowAll());
+                    (EncodedCursorPagination) secondPage.next().orElseThrow(), Includes.none(), AuthorizationContext.allowAll());
 
             // Verify that navigating to current page remains the same
             var currentPage = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS,
-                    (EncodedCursorPagination) thirdPage.current(), AuthorizationContext.allowAll());
+                    (EncodedCursorPagination) thirdPage.current(), Includes.none(), AuthorizationContext.allowAll());
             assertEquals(getAmount(thirdPage.getContent().getFirst()), getAmount(currentPage.getContent().getFirst()));
             assertEquals(getAmount(thirdPage.getContent().getLast()), getAmount(currentPage.getContent().getLast()));
 
             // Verify that previous page is the same as second page
             var prevPage = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS,
-                    (EncodedCursorPagination) thirdPage.previous().orElseThrow(), AuthorizationContext.allowAll());
+                    (EncodedCursorPagination) thirdPage.previous().orElseThrow(), Includes.none(), AuthorizationContext.allowAll());
             assertEquals(getAmount(secondPage.getContent().getFirst()), getAmount(prevPage.getContent().getFirst()));
             assertEquals(getAmount(secondPage.getContent().getLast()), getAmount(prevPage.getContent().getLast()));
 
             // Verify that first page is the same as starting page
             var firstPage = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS,
-                    (EncodedCursorPagination) thirdPage.first(), AuthorizationContext.allowAll());
+                    (EncodedCursorPagination) thirdPage.first(), Includes.none(), AuthorizationContext.allowAll());
             assertEquals(getAmount(startPage.getContent().getFirst()), getAmount(firstPage.getContent().getFirst()));
             assertEquals(getAmount(startPage.getContent().getLast()), getAmount(firstPage.getContent().getLast()));
         }
@@ -1965,7 +1966,7 @@ class DatamodelApiImplTest {
             }
 
             var result = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS,
-                    new EncodedCursorPagination(fakeCursor(page), size, SortData.unsorted()),
+                    new EncodedCursorPagination(fakeCursor(page), size, SortData.unsorted()), Includes.none(),
                     AuthorizationContext.allowAll());
             assertEquals(expected, result.getTotalItemCount());
 
