@@ -3,7 +3,14 @@ package com.contentgrid.appserver.domain;
 import com.contentgrid.appserver.application.model.Application;
 import com.contentgrid.appserver.application.model.Entity;
 import com.contentgrid.appserver.application.model.attributes.Attribute;
+import com.contentgrid.appserver.application.model.attributes.ContentAttribute;
+import com.contentgrid.appserver.application.model.attributes.SimpleAttribute;
+import com.contentgrid.appserver.application.model.attributes.SimpleAttribute.Type;
+import com.contentgrid.appserver.application.model.exceptions.ApplicationModelException;
 import com.contentgrid.appserver.application.model.links.EntityLink;
+import com.contentgrid.appserver.application.model.links.LinkIdentity;
+import com.contentgrid.appserver.application.model.links.StoredEntityLink;
+import com.contentgrid.appserver.application.model.links.UriTemplateDefinition;
 import com.contentgrid.appserver.application.model.links.UriTemplateDefinition.AutomationUriTemplateDefinition;
 import com.contentgrid.appserver.application.model.links.UriTemplateDefinition.EntityLinkSubstitutionVariables;
 import com.contentgrid.appserver.application.model.propertypath.AttributePath;
@@ -11,7 +18,10 @@ import com.contentgrid.appserver.application.model.propertypath.InvalidPropertyP
 import com.contentgrid.appserver.application.model.propertypath.SimpleAttributePath;
 import com.contentgrid.appserver.application.model.propertypath.SimpleRelationPath;
 import com.contentgrid.appserver.application.model.values.EntityName;
+import com.contentgrid.appserver.domain.StoredLinkValue.ContentValue;
+import com.contentgrid.appserver.domain.StoredLinkValue.TextValue;
 import com.contentgrid.appserver.domain.authorization.AuthorizationContext;
+import com.contentgrid.appserver.domain.content.ContentStoreResolver;
 import com.contentgrid.appserver.domain.data.DataEntry;
 import com.contentgrid.appserver.domain.data.DataEntry.PlainDataEntry;
 import com.contentgrid.appserver.domain.data.EntityInstance;
@@ -31,6 +41,7 @@ import com.contentgrid.appserver.domain.data.mapper.FilterDataEntryMapper;
 import com.contentgrid.appserver.domain.data.mapper.OptionalFlatMapAdaptingMapper;
 import com.contentgrid.appserver.domain.data.mapper.RequestInputDataMapper;
 import com.contentgrid.appserver.domain.data.mapper.RequestInputDataToDataEntryMapper;
+import com.contentgrid.appserver.domain.data.mapper.SingleDataEntryToDataEntryMapper;
 import com.contentgrid.appserver.domain.data.validation.AllowedValuesConstraintValidator;
 import com.contentgrid.appserver.domain.data.validation.AttributeValidationDataMapper;
 import com.contentgrid.appserver.domain.data.validation.ContentAttributeModificationValidator;
@@ -45,14 +56,17 @@ import com.contentgrid.appserver.domain.paging.ResultSlice;
 import com.contentgrid.appserver.domain.paging.cursor.CursorCodec;
 import com.contentgrid.appserver.domain.paging.cursor.EncodedCursorPagination;
 import com.contentgrid.appserver.domain.paging.cursor.EncodedCursorSupport;
-import com.contentgrid.appserver.domain.content.ContentStoreResolver;
 import com.contentgrid.appserver.domain.values.EntityId;
 import com.contentgrid.appserver.domain.values.EntityIdentity;
 import com.contentgrid.appserver.domain.values.EntityRequest;
 import com.contentgrid.appserver.domain.values.ItemCount;
+import com.contentgrid.appserver.domain.values.LinkRequest;
 import com.contentgrid.appserver.domain.values.RelationIdentity;
 import com.contentgrid.appserver.domain.values.RelationRequest;
-import com.contentgrid.appserver.exception.InvalidSortParameterException;
+import com.contentgrid.appserver.domain.values.exception.LinkNotFoundException;
+import com.contentgrid.appserver.domain.values.exception.UnsatisfiedVersionException;
+import com.contentgrid.appserver.domain.values.version.Version;
+import com.contentgrid.appserver.exception.InvalidSortParameterException.InvalidSortParameterNameException;
 import com.contentgrid.appserver.query.engine.api.CreateEventConsumer;
 import com.contentgrid.appserver.query.engine.api.DeleteEventConsumer;
 import com.contentgrid.appserver.query.engine.api.LinkEventConsumer;
@@ -60,12 +74,14 @@ import com.contentgrid.appserver.query.engine.api.QueryEngine;
 import com.contentgrid.appserver.query.engine.api.UnlinkEventConsumer;
 import com.contentgrid.appserver.query.engine.api.UpdateEventConsumer;
 import com.contentgrid.appserver.query.engine.api.data.AttributeData;
+import com.contentgrid.appserver.query.engine.api.data.CompositeAttributeData;
 import com.contentgrid.appserver.query.engine.api.data.EntityCreateData;
 import com.contentgrid.appserver.query.engine.api.data.EntityData;
 import com.contentgrid.appserver.query.engine.api.data.OffsetData;
+import com.contentgrid.appserver.query.engine.api.data.SimpleAttributeData;
 import com.contentgrid.appserver.query.engine.api.data.SortData;
 import com.contentgrid.appserver.query.engine.api.data.SortData.FieldSort;
-import com.contentgrid.appserver.query.engine.api.exception.EntityIdNotFoundException;
+import com.contentgrid.appserver.domain.values.exception.EntityIdNotFoundException;
 import com.contentgrid.appserver.query.engine.api.exception.InvalidThunkExpressionException;
 import com.contentgrid.appserver.query.engine.api.exception.QueryEngineException;
 import com.contentgrid.hateoas.pagination.api.PaginationControls;
@@ -90,7 +106,7 @@ import lombok.extern.slf4j.Slf4j;
 
 @RequiredArgsConstructor
 @Slf4j
-public class DatamodelApiImpl implements DatamodelApi {
+public class DatamodelApiImpl implements DatamodelApi, EntityLinkApi {
 
     private final QueryEngine queryEngine;
     private final ContentStoreResolver contentStoreResolver;
@@ -100,16 +116,16 @@ public class DatamodelApiImpl implements DatamodelApi {
     private final CursorCodec cursorCodec;
     private final Clock clock;
 
-    private RequestInputDataMapper createInputDataMapper(
+    private <T> RequestInputDataMapper<T> createInputDataMapper(
             @NonNull Application application,
             @NonNull EntityName entityName,
+            @NonNull AttributeAndRelationMapper<T, Optional<DataEntry>, T, Optional<DataEntry>> inputMapper,
             @NonNull AttributeAndRelationMapper<DataEntry, Optional<DataEntry>, DataEntry, Optional<DataEntry>> mapper,
             @NonNull AttributeMapper<Optional<DataEntry>, Optional<DataEntry>> auditMapper
     ) {
         var entity = application.getRequiredEntityByName(entityName);
         var relations = application.getRelationsForSourceEntity(entity);
 
-        var inputMapper = AttributeAndRelationMapper.from(new RequestInputDataToDataEntryMapper());
         var queryEngineMapper = new OptionalFlatMapAdaptingMapper<>(AttributeAndRelationMapper.from(new DataEntryToQueryEngineMapper()));
         var contentStore = contentStoreResolver.resolve(application);
 
@@ -144,7 +160,7 @@ public class DatamodelApiImpl implements DatamodelApi {
                 .andThen(constraintValidatingMapper)
                 .andThen(queryEngineMapper);
 
-        return new RequestInputDataMapper(
+        return new RequestInputDataMapper<>(
                 entity.getAttributes(),
                 relations,
                 combinedMapper,
@@ -157,10 +173,9 @@ public class DatamodelApiImpl implements DatamodelApi {
             @NonNull Application application,
             @NonNull EntityName entityName
     ) {
-        var entity = application.getRequiredEntityByName(entityName);
         return new ResponseOutputDataMapper(
-                entity.getAttributes(),
-                entity.getLinks(),
+                application,
+                entityName,
                 linkUriProviderFactory.createLinkUriProvider(application),
                 configurationPropertiesFactory.createConfigurationProperties(application),
                 new AttributeDataToDataEntryMapper()
@@ -216,7 +231,7 @@ public class DatamodelApiImpl implements DatamodelApi {
     private void validateSortData(Entity entity, SortData sortData) {
         for (FieldSort field : sortData.getSortedFields()) {
             var name = field.getName();
-            entity.getSortableFieldByName(name).orElseThrow(() -> new InvalidSortParameterException.InvalidSortParameterNameException(entity.getName(), name));
+            entity.getSortableFieldByName(name).orElseThrow(() -> new InvalidSortParameterNameException(entity.getName(), name));
         }
     }
 
@@ -261,6 +276,7 @@ public class DatamodelApiImpl implements DatamodelApi {
         var inputMapper = createInputDataMapper(
                 application,
                 entityName,
+                AttributeAndRelationMapper.from(new RequestInputDataToDataEntryMapper()),
                 // All missing fields are regarded as null
                 FilterDataEntryMapper.missingAsNull()
                         // Validate that content attribute is not partially set
@@ -307,6 +323,7 @@ public class DatamodelApiImpl implements DatamodelApi {
         var inputMapper = createInputDataMapper(
                 application,
                 existingEntity.getIdentity().getEntityName(),
+                AttributeAndRelationMapper.from(new RequestInputDataToDataEntryMapper()),
                 // All missing fields are regarded as null
                 FilterDataEntryMapper.missingAsNull()
                         // Validate that content attribute is not partially set
@@ -346,6 +363,7 @@ public class DatamodelApiImpl implements DatamodelApi {
         var inputMapper = createInputDataMapper(
                 application,
                 existingEntity.getIdentity().getEntityName(),
+                AttributeAndRelationMapper.from(new RequestInputDataToDataEntryMapper()),
                 // Missing fields are omitted, so they are not updated
                 FilterDataEntryMapper.omitMissing()
                         // Validate that content attribute is not partially set
@@ -464,13 +482,142 @@ public class DatamodelApiImpl implements DatamodelApi {
         );
     }
 
-    @RequiredArgsConstructor
-    private static class ResponseOutputDataMapper {
+    @Override
+    public Optional<StoredLinkValue> findLink(
+            @NonNull Application application,
+            @NonNull LinkRequest linkRequest,
+            @NonNull AuthorizationContext authorizationContext) {
+        var existingEntityData = queryEngine.findById(application, linkRequest.toEntityRequest(), authorizationContext.predicate())
+                .orElseThrow(() -> new EntityIdNotFoundException(linkRequest.toEntityRequest()));
+        var targetLink = application.getRequiredEntityByName(linkRequest.getEntityName())
+                .findLinkByIdentity(linkRequest.getLinkIdentity(), StoredEntityLink.class)
+                .orElseThrow(() -> new LinkNotFoundException(linkRequest));
+        var maybeStoredLinkValue = mapAttributeDataToStoredValue(existingEntityData, application, linkRequest.getEntityName(),
+                linkRequest.getLinkIdentity(), targetLink.getStorage());
+        return maybeStoredLinkValue.flatMap( storedLinkValue -> {
+            if (!linkRequest.getVersionConstraint().isSatisfiedBy(storedLinkValue.getVersion())) {
+                throw new UnsatisfiedVersionException(storedLinkValue.getVersion(), linkRequest.getVersionConstraint());
+            }
+            return Optional.of(storedLinkValue);
+        });
+    }
+
+    private Optional<StoredLinkValue> mapAttributeDataToStoredValue(
+            @NonNull EntityData entityData,
+            @NonNull Application application,
+            @NonNull EntityName entityName,
+            @NonNull LinkIdentity linkIdentity,
+            @NonNull AttributePath attributePath) {
+        return entityData.getNestedAttributeByPath(attributePath)
+                .flatMap(attributeData -> {
+                    var attribute = application
+                            .getPropertyPathResolver()
+                            .resolveAttribute(entityName, attributePath)
+                            .getAttribute();
+                    return switch (attribute) {
+                        case SimpleAttribute simpleAttribute when simpleAttribute.getType() == Type.TEXT -> {
+                            if (((SimpleAttributeData<?>) attributeData).getValue() != null) {
+                                String text = (String) ((SimpleAttributeData<?>) attributeData).getValue();
+                                yield Optional.of(
+                                        new TextValue(
+                                                text,
+                                                TextLinkVersion.calculate(entityData.getIdentity(), linkIdentity,
+                                                        text)));
+                            }
+                            yield Optional.empty();
+                        }
+                        case ContentAttribute contentAttribute -> {
+                            var contentStore = contentStoreResolver.resolve(application);
+                            var content = new AttributeDataContent(
+                                    contentStore,
+                                    contentAttribute,
+                                    ((CompositeAttributeData) attributeData));
+                            if (content.getContentId().isPresent()) {
+                                yield Optional.of(new ContentValue(content));
+                            }
+                            yield Optional.empty();
+                        }
+                        default -> throw new ApplicationModelException(
+                                "Could not map attribute class: " + attribute.getClass() + " at path " + attributePath
+                                        + " to a stored link value");
+                    };
+                });
+    }
+
+    @Override
+    public Optional<StoredLinkValue> updateLink(
+            @NonNull Application application,
+            @NonNull LinkRequest linkRequest,
+            @NonNull DataEntry value,
+            @NonNull AuthorizationContext authorizationContext
+    ) throws InvalidPropertyDataException {
+        var existingEntityRequest = EntityRequest.forEntity(linkRequest.getEntityName(), linkRequest.getEntityId());
+        var existingEntityInstance =  findById(application, existingEntityRequest, authorizationContext)
+                .orElseThrow(() -> new EntityIdNotFoundException(existingEntityRequest));
+        var existingEntityInstanceIdentity = existingEntityInstance.getIdentity();
+        var targetEntity = application.getRequiredEntityByName(linkRequest.getEntityName());
+        var targetLink = targetEntity
+                .findLinkByIdentity(linkRequest.getLinkIdentity(), StoredEntityLink.class)
+                .orElseThrow(() -> new LinkNotFoundException(linkRequest));
+        var inputMapper = createInputDataMapper(
+                application,
+                targetEntity.getName(),
+                AttributeAndRelationMapper.from(new SingleDataEntryToDataEntryMapper(targetLink.getStorage()), (r, i) -> Optional.empty() ),
+                // We only provide data for the link itself, so this is like updatePartial for entities: missing fields are omitted
+                FilterDataEntryMapper.omitMissing(),
+                // Updating a link must not modify the audit metadata of the entity
+                (attribute, input) -> input);
+        var maybeStoredLinkValue = mapAttributeDataToStoredValue(
+                new EntityData(existingEntityInstanceIdentity, existingEntityInstance.getAttributeData()),
+                application,
+                linkRequest.getEntityName(),
+                linkRequest.getLinkIdentity(),
+                targetLink.getStorage());
+
+
+        // No stored value means the link data does not exist yet
+        var currentVersion = maybeStoredLinkValue.map(StoredLinkValue::getVersion).orElse(Version.nonExisting());
+        if (!linkRequest.getVersionConstraint().isSatisfiedBy(currentVersion)) {
+            throw new UnsatisfiedVersionException(currentVersion, linkRequest.getVersionConstraint());
+        }
+
+        var entityData = new EntityData(
+                existingEntityInstanceIdentity,
+                inputMapper.mapAttributes(value));
+        UpdateEventConsumer noOpConsumer = (app, consumerEntityData, predicate) -> {};
+
+        var updateResult = queryEngine.update(application, entityData, authorizationContext.predicate(), noOpConsumer);
+        var updatedEntityData = updateResult.getUpdated();
+        return mapAttributeDataToStoredValue(updatedEntityData, application, linkRequest.getEntityName(),
+                linkRequest.getLinkIdentity(), targetLink.getStorage());
+    }
+
+    private class ResponseOutputDataMapper {
+        private final Application application;
+        private final EntityName entityName;
         private final List<Attribute> attributes;
         private final Collection<EntityLink> links;
         private final LinkUriProvider linkUriProvider;
         private final ConfigurationProperties configurationProperties;
         private final AttributeMapper<Optional<AttributeData>, PlainDataEntry> attributeMapper;
+
+        public ResponseOutputDataMapper(
+            Application application,
+            EntityName entityName,
+            LinkUriProvider linkUriProvider,
+            ConfigurationProperties configurationProperties,
+            AttributeMapper<Optional<AttributeData>, PlainDataEntry> attributeMapper
+        ) {
+            var entity = application.getRequiredEntityByName(entityName);
+            this.application = application;
+            this.entityName = entityName;
+            this.attributes = entity.getAttributes();
+            this.links = entity.getLinks();
+            this.linkUriProvider = linkUriProvider;
+            this.configurationProperties = configurationProperties;
+            this.attributeMapper = attributeMapper;
+
+        }
 
         public InternalEntityInstance mapAttributes(@NonNull EntityData entityData) {
             var data = LinkedHashMap.<String, PlainDataEntry>newLinkedHashMap(attributes.size());
@@ -508,70 +655,105 @@ public class DatamodelApiImpl implements DatamodelApi {
             );
         }
 
-        private Optional<EntityLinkData> createLink(EntityData entityData, EntityLink entityLink) {
-            // TODO: Handle links with storage (ACC-3004), and return link to the stored data instead of fallback template
+        private Optional<EntityLinkData> createLink(
+                EntityData entityData,
+                EntityLink entityLink) {
+
+            // If this is a StoredEntityLink, linkUriProvider will render the appropriate href. early return
+            if (entityLink instanceof StoredEntityLink storedEntityLink) {
+                var maybeStoredLinkValue = mapAttributeDataToStoredValue(entityData, application, entityName,
+                        entityLink.getIdentity(), storedEntityLink.getStorage());
+                if (maybeStoredLinkValue.isPresent()) {
+                    return Optional.of(
+                            new EntityLinkData(
+                                    entityLink.getIdentity(),
+                                    entityLink.getProfile().orElse(null),
+                                    linkUriProvider.createStoredDataLinkLink(entityData.getIdentity(), entityLink.getIdentity())
+                            )
+                    );
+                }
+            }
+
             // Whether the link references the %{owner.value} variable
-            var hasOwnerValueVariable = entityLink.getFallbackTemplate().map(t -> t.getTemplate().getSubstitutionVariables().contains(EntityLinkSubstitutionVariables.OWNER_VALUE)).orElse(false);
+            var hasOwnerValueVariable = entityLink.getFallbackTemplate()
+                    .map(t -> t.getTemplate().getSubstitutionVariables().contains(EntityLinkSubstitutionVariables.OWNER_VALUE))
+                    .orElse(false);
             if(hasOwnerValueVariable) {
                 // Whether the owner has data stored
-                var ownerHasData = entityLink.getOwner().map(owner -> {
-                    try {
-                        return entityData.getNestedAttributeByPath(owner.as(AttributePath.class)).orElseThrow().getValue() != null;
-                    } catch (InvalidPropertyPathException e) {
-                        throw new IllegalStateException(e);
-                    }
-                }).orElse(true);
+                var ownerHasData = entityLink.getOwner()
+                        .map(owner -> {
+                            try {
+                                return entityData.getNestedAttributeByPath(owner.as(AttributePath.class), SimpleAttributeData.class).orElseThrow().getValue() != null;
+                            } catch (InvalidPropertyPathException e) {
+                                throw new IllegalStateException(e);
+                            }})
+                        .orElse(true);
                 if(!ownerHasData) {
-                    // If the owner value is referenced and it doesn't have data; don't render the link
+                    // If the owner value is referenced and it doesn't have data; don't render the link. early return
                     return Optional.empty();
                 }
             }
-            return entityLink.getFallbackTemplate().flatMap(template -> {
-                var linkHref = template.getTemplate().expand(substitutionVariable -> switch (substitutionVariable) {
-                    case APPLICATION_ID -> configurationProperties.getApplicationId();
-                    case ENTITY_ID -> entityData.getIdentity().getEntityId().getValue().toString();
-                    case ENTITY_LINK -> linkUriProvider.createEntityLink(entityData.getIdentity());
-                    case ENTITY_NAME -> entityData.getName().getValue();
-                    case OWNER_NAME -> entityLink.getOwner().map(Objects::toString).orElseThrow();
-                    case OWNER_VALUE -> entityLink.getOwner().map(owner -> {
-                        try {
-                            return Objects.toString(entityData.getNestedAttributeByPath(owner.as(AttributePath.class)).orElseThrow().getValue(), null);
-                        } catch (InvalidPropertyPathException e) {
-                            throw new IllegalStateException(e);
-                        }
-                    }).orElseThrow();
-                    case OWNER_LINK -> entityLink.getOwner().map(owner -> switch (owner) {
-                        case SimpleAttributePath simpleAttributePath -> linkUriProvider.createAttributeLink(entityData.getIdentity(), simpleAttributePath.getFirst());
-                        case SimpleRelationPath simpleRelationPath -> linkUriProvider.createRelationLink(entityData.getIdentity(), simpleRelationPath.getFirst());
-                        default -> throw new IllegalStateException("Can not create a link to owner property path '%s'".formatted(owner));
-                    }).orElseThrow();
-                });
-                if (template instanceof AutomationUriTemplateDefinition automationUriTemplateDefinition) {
-                    var maybeBasePath = configurationProperties.getAutomationSystemBaseUrl(
+            return entityLink.getFallbackTemplate().flatMap(template -> createEntityLinkDataWithRenderedFallbackTemplate(template, entityData, entityLink));
+        }
+
+        private Optional<EntityLinkData> createEntityLinkDataWithRenderedFallbackTemplate(
+                UriTemplateDefinition template,
+                EntityData entityData,
+                EntityLink entityLink
+        ) {
+            var linkHref = template.getTemplate().expand(substitutionVariable -> expandTemplateWithVariables(substitutionVariable, entityData, entityLink));
+            if (template instanceof AutomationUriTemplateDefinition automationUriTemplateDefinition) {
+                var maybeBasePath = configurationProperties.getAutomationSystemBaseUrl(
+                        automationUriTemplateDefinition.getAutomationSystem(),
+                        automationUriTemplateDefinition.getBasePathName()
+                ).map(URI::toASCIIString);
+
+                if (maybeBasePath.isEmpty()) {
+                    // If the automation is not registered, omit the link
+                    log.warn(
+                            "Automation system '{}' base path '{}' is not registered: link {} omitted",
                             automationUriTemplateDefinition.getAutomationSystem(),
-                            automationUriTemplateDefinition.getBasePathName()
-                    ).map(URI::toASCIIString);
-
-                    if (maybeBasePath.isEmpty()) {
-                        // If the automation is not registered, omit the link
-                        log.warn(
-                                "Automation system '{}' base path '{}' is not registered: link {} omitted",
-                                automationUriTemplateDefinition.getAutomationSystem(),
-                                automationUriTemplateDefinition.getBasePathName(),
-                                entityLink.getIdentity()
-                        );
-                        return Optional.empty();
-                    }
-
-                    linkHref = maybeBasePath.get() + linkHref;
+                            automationUriTemplateDefinition.getBasePathName(),
+                            entityLink.getIdentity()
+                    );
+                    return Optional.empty();
                 }
 
-                return Optional.of(new EntityLinkData(
-                        entityLink.getIdentity(),
-                        entityLink.getProfile().orElse(null),
-                        linkHref
-                ));
-            });
+                linkHref = maybeBasePath.get() + linkHref;
+            }
+
+            return Optional.of(new EntityLinkData(
+                    entityLink.getIdentity(),
+                    entityLink.getProfile().orElse(null),
+                    linkHref
+            ));
+        }
+
+        private String expandTemplateWithVariables(
+                EntityLinkSubstitutionVariables substitutionVariable,
+                EntityData entityData,
+                EntityLink entityLink
+        ) {
+            return switch (substitutionVariable) {
+                case APPLICATION_ID -> configurationProperties.getApplicationId();
+                case ENTITY_ID -> entityData.getIdentity().getEntityId().getValue().toString();
+                case ENTITY_LINK -> linkUriProvider.createEntityLink(entityData.getIdentity());
+                case ENTITY_NAME -> entityData.getName().getValue();
+                case OWNER_NAME -> entityLink.getOwner().map(Objects::toString).orElseThrow();
+                case OWNER_VALUE -> entityLink.getOwner().map(owner -> {
+                    try {
+                        return Objects.toString(entityData.getNestedAttributeByPath(owner.as(AttributePath.class),
+                                SimpleAttributeData.class).orElseThrow().getValue(), null);
+                    } catch (InvalidPropertyPathException e) {
+                        throw new IllegalStateException(e);
+                    }
+                }).orElseThrow();
+                case OWNER_LINK -> entityLink.getOwner().map(owner -> switch (owner) {
+                    case SimpleAttributePath simpleAttributePath -> linkUriProvider.createAttributeLink(entityData.getIdentity(), simpleAttributePath.getFirst());
+                    case SimpleRelationPath simpleRelationPath -> linkUriProvider.createRelationLink(entityData.getIdentity(), simpleRelationPath.getFirst());
+                    default -> throw new IllegalStateException("Can not create a link to owner property path '%s'".formatted(owner));
+                }).orElseThrow();
+            };
         }
     }
 

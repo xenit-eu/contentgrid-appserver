@@ -18,6 +18,9 @@ import com.contentgrid.appserver.application.model.i18n.TranslationBuilderSuppor
 import com.contentgrid.appserver.application.model.i18n.UnconfigurableTranslatable;
 import com.contentgrid.appserver.application.model.i18n.UserLocales;
 import com.contentgrid.appserver.application.model.links.EntityLink;
+import com.contentgrid.appserver.application.model.links.LinkIdentity;
+import com.contentgrid.appserver.application.model.links.PlainEntityLink;
+import com.contentgrid.appserver.application.model.links.StoredEntityLink;
 import com.contentgrid.appserver.application.model.propertypath.PropertyPathResolver;
 import com.contentgrid.appserver.application.model.searchfilters.SearchFilter;
 import com.contentgrid.appserver.application.model.sortable.SortableField;
@@ -37,6 +40,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.stream.Stream;
 import lombok.AccessLevel;
@@ -160,6 +164,7 @@ public class Entity implements HasAttributes, Translatable<EntityTranslations> {
 
         attributes.stream()
                 .flatMap(attr -> attr instanceof ContentAttribute contentAttribute?Stream.of(contentAttribute):Stream.empty())
+                .filter(contentAttribute -> !contentAttribute.isIgnored())
                 .forEach(attribute -> {
                     if (this.contentAttributes.put(attribute.getPathSegment(), attribute) != null) {
                         throw new DuplicateElementException("Duplicate content with path segment %s".formatted(attribute.getPathSegment()));
@@ -198,6 +203,33 @@ public class Entity implements HasAttributes, Translatable<EntityTranslations> {
                 }
         );
         this.attributes.remove(this.primaryKey.getName());
+
+        // link path segments have to be unique for the entity
+        var linkPathSegments = new HashSet<String>();
+        for (var link : links) {
+            switch (link) {
+                case PlainEntityLink plainEntityLink -> {
+                    // nothing do do here, it doesn't have a path segment
+                }
+                case StoredEntityLink storedEntityLink -> {
+                    var storedEntityLinkPathSegment = storedEntityLink.getPathSegment();
+                    if (!linkPathSegments.add(storedEntityLinkPathSegment.getValue())) {
+                        throw new DuplicateElementException(
+                                "Duplicate EntityLink with pathSegment '%s' on Entity '%s'".formatted(
+                                        storedEntityLinkPathSegment.getValue(),
+                                        name));
+                    }
+                    this.getContentByPathSegment(storedEntityLinkPathSegment)
+                            .ifPresent(contentAttribute -> {
+                                throw new DuplicateElementException(
+                                        "EntityLink with pathSegment '%s' conflicts with ContentAttribute '%s' on Entity '%s'".formatted(
+                                                storedEntityLinkPathSegment.getValue(),
+                                                contentAttribute.getName(),
+                                                name));
+                            });
+                }
+            }
+        }
 
         this.links.addAll(links);
     }
@@ -367,6 +399,21 @@ public class Entity implements HasAttributes, Translatable<EntityTranslations> {
     }
 
     /**
+     * Finds a storedEntityLink by its path segment name.
+     *
+     * @param pathSegment the path of the target storedEntityLink, as a single PathSegmentName
+     * @return an Optional containing the StoredEntityLink model if found, empty if not found.
+     */
+    public Optional<StoredEntityLink> getStoredEntityLinkByPathSegment(PathSegmentName pathSegment) {
+        for (var link : links) {
+            if (link instanceof StoredEntityLink storedEntityLink && Objects.equals(storedEntityLink.getPathSegment(), pathSegment)) {
+                return Optional.of(storedEntityLink);
+            }
+        }
+        return Optional.empty();
+    }
+
+    /**
      * Adds additional search filters
      *
      * @param additionalFilters Additional search filters to add
@@ -401,6 +448,14 @@ public class Entity implements HasAttributes, Translatable<EntityTranslations> {
         throw new AttributeNotFoundException(
                 "Resolving property path '%s' on entity '%s' did not result in a SimpleAttribute".formatted(
                         attributePath, name));
+    }
+
+    public <T extends EntityLink> Optional<T> findLinkByIdentity(@NonNull LinkIdentity linkIdentity, @NonNull Class<T> linkClass) {
+        return getLinks().stream()
+                .filter(entityLink -> entityLink.getIdentity().equals(linkIdentity))
+                .filter(linkClass::isInstance)
+                .map(linkClass::cast)
+                .findFirst();
     }
 
     public static EntityBuilder builder() {
