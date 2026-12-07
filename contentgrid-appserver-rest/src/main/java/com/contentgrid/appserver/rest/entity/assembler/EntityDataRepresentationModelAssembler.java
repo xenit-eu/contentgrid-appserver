@@ -6,6 +6,7 @@ import com.contentgrid.appserver.application.model.i18n.UserLocales;
 import com.contentgrid.appserver.application.model.links.LinkIdentity.NamedLink;
 import com.contentgrid.appserver.application.model.values.EntityName;
 import com.contentgrid.appserver.domain.data.EntityInstance;
+import com.contentgrid.appserver.domain.include.Includes;
 import com.contentgrid.appserver.domain.paging.ResultSlice;
 import com.contentgrid.appserver.domain.paging.cursor.EncodedCursorPagination;
 import com.contentgrid.appserver.domain.values.RelationIdentity;
@@ -133,7 +134,7 @@ public class EntityDataRepresentationModelAssembler implements RepresentationMod
     }
 
     public RepresentationModelAssembler<EntityInstance, EntityDataRepresentationModel> withContext(Application application, EntityName entityName, UserLocales userLocales, LinkFactoryProvider linkFactoryProvider) {
-        return withContext(application, entityName, userLocales, linkFactoryProvider, MultiValueMap.fromSingleValue(Map.of()), null);
+        return withContext(application, entityName, userLocales, linkFactoryProvider, MultiValueMap.fromSingleValue(Map.of()), null, null);
     }
 
     public RepresentationModelAssembler<EntityInstance, EntityDataRepresentationModel> withContext(
@@ -142,7 +143,8 @@ public class EntityDataRepresentationModelAssembler implements RepresentationMod
             UserLocales userLocales,
             LinkFactoryProvider linkFactoryProvider,
             MultiValueMap<String, String> params,
-            EncodedCursorPagination pagination
+            EncodedCursorPagination pagination,
+            Includes includes
     ) {
         return withContext(new EntityContext(
                 application,
@@ -150,7 +152,8 @@ public class EntityDataRepresentationModelAssembler implements RepresentationMod
                 userLocales,
                 linkFactoryProvider,
                 params,
-                pagination
+                pagination,
+                includes
         ));
     }
 
@@ -158,6 +161,7 @@ public class EntityDataRepresentationModelAssembler implements RepresentationMod
         return context.linkFactoryProvider().toCollection(context.entityName(), CollectionParameters.defaults()
                 .withSearchParams(context.params())
                 .withCursor(context.pagination())
+                .withIncludes(context.includes())
         ).withSelfRel();
     }
 
@@ -201,7 +205,8 @@ public class EntityDataRepresentationModelAssembler implements RepresentationMod
             UserLocales userLocales,
             LinkFactoryProvider linkFactoryProvider,
             MultiValueMap<String, String> params,
-            @With EncodedCursorPagination pagination
+            @With EncodedCursorPagination pagination,
+            @With Includes includes
     ) {
         HalFormsTemplateGenerator templateGenerator() {
             return new HalFormsTemplateGenerator(application, userLocales, linkFactoryProvider);

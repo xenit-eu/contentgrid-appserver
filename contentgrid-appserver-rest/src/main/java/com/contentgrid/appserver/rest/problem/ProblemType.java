@@ -21,6 +21,7 @@ public enum ProblemType implements ProblemTypeResolvable {
     INVALID_QUERY_PARAMETER_SORT_FORMAT("invalid-query-parameter", "sort", "format"),
     INVALID_QUERY_PARAMETER_SORT_TARGET("invalid-query-parameter", "sort", "target"),
     INVALID_QUERY_PARAMETER_PAGINATION("invalid-query-parameter", "pagination"),
+    INVALID_QUERY_PARAMETER_INCLUDES("invalid-query-parameter", "includes"),
 
     INVALID_REQUEST_BODY("invalid-request", "body"),
     INVALID_REQUEST_BODY_JSON("invalid-request", "body", "json"),

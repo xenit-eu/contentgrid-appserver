@@ -10,6 +10,7 @@ import com.contentgrid.appserver.application.model.links.LinkIdentity;
 import com.contentgrid.appserver.application.model.links.StoredEntityLink;
 import com.contentgrid.appserver.application.model.values.AttributeName;
 import com.contentgrid.appserver.application.model.values.EntityName;
+import com.contentgrid.appserver.domain.include.Includes;
 import com.contentgrid.appserver.domain.paging.cursor.EncodedCursorPagination;
 import com.contentgrid.appserver.domain.values.EntityId;
 import com.contentgrid.appserver.domain.values.EntityIdentity;
@@ -60,16 +61,18 @@ public class LinkFactoryProvider {
     public static class CollectionParameters {
 
         /**
-         * @return Default collection parameters (no search parameters and no cursor)
+         * @return Default collection parameters (no search parameters, no cursor and no additional metadata includes)
          */
         public static CollectionParameters defaults() {
-            return new CollectionParameters(new LinkedMultiValueMap<>(), null);
+            return new CollectionParameters(new LinkedMultiValueMap<>(), null, null);
         }
 
         @NonNull
         private final MultiValueMap<String, String> searchParams;
 
         private final EncodedCursorPagination cursor;
+
+        private final Includes includes;
 
         public CollectionParameters withModifiedSearchParams(@NonNull Consumer<MultiValueMap<String, String>> modifier) {
             var copy = new LinkedMultiValueMap<>(searchParams);
@@ -117,7 +120,8 @@ public class LinkFactoryProvider {
                         parameters.searchParams,
                         parameters.cursor,
                         userLocales,
-                        this
+                        this,
+                        parameters.includes
                 ))
                 .withName(entity.getLinkName().getValue())
                 .withTitle(entity.getTranslations(userLocales).getPluralName())
