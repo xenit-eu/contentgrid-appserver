@@ -120,11 +120,7 @@ public class ContentGridRestConfiguration {
             @Override
             public void addInterceptors(InterceptorRegistry registry) {
                 registry.addInterceptor(new DenyPartialPutRequestHandlerInterceptor())
-                        .includeHttpMethods(HttpMethod.PUT)
-                        .addPathPatterns(
-                                "/{entityName}/{id}/{propertyName}",
-                                "/{entityName}/{entityId}/{*linkPath}"
-                        );
+                        .includeHttpMethods(HttpMethod.PUT);
             }
         };
     }
