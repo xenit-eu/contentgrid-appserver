@@ -84,7 +84,11 @@ public class ThunkExpressionGenerator {
                                 variableGenerator, application, entity,
                                 attributeSearchFilter, parsedValues
                         );
-                        resolvedParameters.add(new ResolvedSearchParameter(searchFilter.getName(), expression, attributeSearchFilter.supportsHighlighting(attribute)));
+                        resolvedParameters.add(new ResolvedSearchParameter(searchFilter.getName(),
+                                attributeSearchFilter.getAttributePath(),
+                                expression,
+                                attributeSearchFilter.supportsHighlighting(attribute))
+                        );
                     }
                 }
             }

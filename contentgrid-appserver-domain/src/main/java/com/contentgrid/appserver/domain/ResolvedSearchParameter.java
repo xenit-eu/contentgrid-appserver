@@ -1,5 +1,6 @@
 package com.contentgrid.appserver.domain;
 
+import com.contentgrid.appserver.application.model.propertypath.PropertyPath;
 import com.contentgrid.appserver.application.model.values.FilterName;
 import com.contentgrid.thunx.predicates.model.ThunkExpression;
 import org.jspecify.annotations.NonNull;
@@ -13,6 +14,7 @@ import org.jspecify.annotations.NonNull;
  */
 public record ResolvedSearchParameter(
         @NonNull FilterName name,
+        PropertyPath.ResolvesToAttribute attributePath,
         ThunkExpression<Boolean> expression,
         boolean highlightable
         ) {

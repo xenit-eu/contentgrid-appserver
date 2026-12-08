@@ -63,6 +63,7 @@ import com.contentgrid.appserver.application.model.values.ColumnName;
 import com.contentgrid.appserver.application.model.values.EntityName;
 import com.contentgrid.appserver.application.model.values.LinkName;
 import com.contentgrid.appserver.application.model.values.PathSegmentName;
+import com.contentgrid.appserver.application.model.values.FilterName;
 import com.contentgrid.appserver.application.model.values.RelationName;
 import com.contentgrid.appserver.application.model.values.SortableName;
 import com.contentgrid.appserver.application.model.values.TableName;
@@ -92,6 +93,7 @@ import com.contentgrid.appserver.domain.data.validation.AllowedValuesConstraintV
 import com.contentgrid.appserver.domain.data.validation.ContentMissingInvalidDataException;
 import com.contentgrid.appserver.domain.data.validation.DuplicateElementInvalidDataException;
 import com.contentgrid.appserver.domain.data.validation.RequiredConstraintViolationInvalidDataException;
+import com.contentgrid.appserver.domain.include.Include;
 import com.contentgrid.appserver.domain.include.Includes;
 import com.contentgrid.appserver.domain.paging.PageBasedPagination;
 import com.contentgrid.appserver.domain.paging.cursor.CursorCodec;
@@ -117,6 +119,10 @@ import com.contentgrid.appserver.query.engine.api.data.EntityData;
 import com.contentgrid.appserver.query.engine.api.data.OffsetData;
 import com.contentgrid.appserver.query.engine.api.data.QueryPageData;
 import com.contentgrid.appserver.query.engine.api.data.SimpleAttributeData;
+import com.contentgrid.appserver.query.engine.api.data.HighlightData;
+import com.contentgrid.appserver.query.engine.api.data.HighlightResult;
+import com.contentgrid.appserver.query.engine.api.data.MatchContext;
+import com.contentgrid.appserver.query.engine.api.data.Range;
 import com.contentgrid.appserver.query.engine.api.data.SliceData;
 import com.contentgrid.appserver.query.engine.api.data.SortData;
 import com.contentgrid.appserver.query.engine.api.data.SortData.Direction;
@@ -163,6 +169,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.Answers;
 import org.mockito.ArgumentCaptor;
+import org.mockito.Captor;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.Spy;
@@ -2052,6 +2059,122 @@ class DatamodelApiImplTest {
             var hex = Integer.toHexString(i);
             var val = "00000000-0000-0000-0000-0000" + "0".repeat(8 - hex.length()) + hex;
             return EntityId.of(UUID.fromString(val));
+        }
+    }
+
+    @Nested
+    class FindAllHighlights {
+
+        private static final Includes HIGHLIGHT = new Includes(Set.of(Include.HIGHLIGHT));
+
+        private static final FilterName NAME_PREFIX = FilterName.of("name~prefix");
+        private static final FilterName VAT = FilterName.of("vat");
+        private static final FilterName FRIENDS_NAME_PREFIX = FilterName.of("friends.name~prefix");
+
+        // Mix of highlightable text filters and filters that never highlight (numeric exact, array contains)
+        private static final Map<String, List<String>> SEARCH_PARAMS = Map.of(
+                NAME_PREFIX.getValue(), List.of("al"),
+                VAT.getValue(), List.of("BE0123"),
+                FRIENDS_NAME_PREFIX.getValue(), List.of("bo"),
+                "invoices.amount", List.of("10"),
+                "tags", List.of("urgent")
+        );
+
+        private static final List<MatchContext> CONTEXTS = List.of(
+                new MatchContext("alice", 0, null, List.of(new Range(0, 2)))
+        );
+
+        @Captor
+        private ArgumentCaptor<List<HighlightData>> highlightsArg;
+
+        private static EntityData person(EntityId id) {
+            return EntityData.builder()
+                    .name(PERSON.getName())
+                    .id(id)
+                    .attribute(SimpleAttributeData.<String>builder()
+                            .name(PERSON_NAME.getName())
+                            .value("alice")
+                            .build())
+                    // Needed to render the person's vat link
+                    .attribute(SimpleAttributeData.<String>builder()
+                            .name(PERSON_VAT.getName())
+                            .value("BE0123")
+                            .build())
+                    .build();
+        }
+
+        private void mockFindAll(SliceData result) {
+            Mockito.when(queryEngine.findAll(any(), any(), any(), any(), any(), highlightsArg.capture()))
+                    .thenReturn(result);
+        }
+
+        @Test
+        void requestsHighlightsForHighlightableParameters() {
+            mockFindAll(SliceData.builder().build());
+
+            datamodelApi.findAll(APPLICATION, PERSON, SEARCH_PARAMS,
+                    new EncodedCursorPagination(null, 20, SortData.unsorted()), HIGHLIGHT, AuthorizationContext.allowAll());
+
+            assertThat(highlightsArg.getValue())
+                    .extracting(HighlightData::filter)
+                    .containsExactlyInAnyOrder(NAME_PREFIX, VAT, FRIENDS_NAME_PREFIX);
+        }
+
+        @Test
+        void requestsNoHighlightsWithoutInclude() {
+            mockFindAll(SliceData.builder().build());
+
+            datamodelApi.findAll(APPLICATION, PERSON, SEARCH_PARAMS,
+                    new EncodedCursorPagination(null, 20, SortData.unsorted()), Includes.none(),
+                    AuthorizationContext.allowAll());
+
+            assertThat(highlightsArg.getValue()).isEmpty();
+        }
+
+        @Test
+        void mapsHighlightsToSearchedProperty() {
+            var id = EntityId.of(UUID.randomUUID());
+            mockFindAll(SliceData.builder()
+                    .entity(person(id))
+                    .highlight(id, List.of(
+                            new HighlightResult(NAME_PREFIX, false, CONTEXTS),
+                            new HighlightResult(FRIENDS_NAME_PREFIX, true, CONTEXTS)
+                    ))
+                    .build());
+
+            var result = datamodelApi.findAll(APPLICATION, PERSON, SEARCH_PARAMS,
+                    new EncodedCursorPagination(null, 20, SortData.unsorted()), HIGHLIGHT, AuthorizationContext.allowAll());
+
+            assertThat(result.getHighlights()).containsOnlyKeys(id);
+            assertThat(result.getHighlights().get(id)).containsExactly(
+                    new EntityHighlight(NAME_PREFIX,
+                            new HighlightProperty.AttributeProperty(PERSON_NAME.getName()),
+                            false, CONTEXTS),
+                    new EntityHighlight(FRIENDS_NAME_PREFIX,
+                            new HighlightProperty.RelationProperty(RelationName.of("friends"),
+                                    new HighlightProperty.AttributeProperty(PERSON_NAME.getName())),
+                            true, CONTEXTS)
+            );
+        }
+
+        @Test
+        void dropsHighlightsOfRowBeyondPage() {
+            // The query engine is asked for one row more than the page size, to detect a next page
+            var onPage = EntityId.of(UUID.randomUUID());
+            var beyondPage = EntityId.of(UUID.randomUUID());
+            mockFindAll(SliceData.builder()
+                    .entity(person(onPage))
+                    .entity(person(beyondPage))
+                    .highlight(onPage, List.of(new HighlightResult(NAME_PREFIX, false, CONTEXTS)))
+                    .highlight(beyondPage, List.of(new HighlightResult(NAME_PREFIX, false, CONTEXTS)))
+                    .build());
+            Mockito.doReturn(ItemCount.exact(2)).when(queryEngine).count(any(), any(), any());
+
+            var result = datamodelApi.findAll(APPLICATION, PERSON, SEARCH_PARAMS,
+                    new EncodedCursorPagination(null, 1, SortData.unsorted()), HIGHLIGHT, AuthorizationContext.allowAll());
+
+            assertThat(result.getContent()).hasSize(1);
+            assertThat(result.getHighlights()).containsOnlyKeys(onPage);
         }
     }
 
