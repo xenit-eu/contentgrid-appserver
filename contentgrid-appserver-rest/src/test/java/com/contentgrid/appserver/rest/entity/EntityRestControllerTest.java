@@ -6,6 +6,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasItems;
+import static org.hamcrest.Matchers.everyItem;
+import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.notNullValue;
@@ -1130,6 +1132,8 @@ class EntityRestControllerTest {
                     .andExpect(jsonPath("$._embedded.item[1].name", notNullValue()))
                     .andExpect(jsonPath("$._embedded.item[0]._templates").doesNotExist())
                     .andExpect(jsonPath("$._embedded.item[1]._templates").doesNotExist())
+                    // Highlights were not requested
+                    .andExpect(jsonPath("$._embedded.item[0]._embedded").doesNotExist())
                     .andExpect(jsonPath("$._embedded.item[?(@.name=='First Product')].price", is(List.of(19.99))))
                     .andExpect(jsonPath("$._embedded.item[?(@.name=='Second Product')].price", is(List.of(49.99))))
                     .andExpect(
@@ -1631,6 +1635,9 @@ class EntityRestControllerTest {
             var page = mockMvc.perform(get("/products?_include=highlight&_size=10")
                     .accept(MediaTypes.HAL_JSON))
                     .andExpect(status().isOk())
+                    // Highlights were requested, but nothing was searched: every item has an empty list
+                    .andExpect(jsonPath("$._embedded.item[*]._embedded['cg:highlight'].length()", everyItem(is(0))))
+                    .andExpect(jsonPath("$._embedded.item[*]._embedded['cg:highlight']", hasSize(10)))
                     .andReturn()
                     .getResponse();
             // Following the next link should succeed

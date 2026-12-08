@@ -20,4 +20,7 @@ public class ContentGridLinkRelations {
     public static final LinkRelation RELATION = RenderAsLinkRelation.array(HalLinkRelation.curied(CURIE, "relation"));
     public static final LinkRelation CONTENT = RenderAsLinkRelation.array(HalLinkRelation.curied(CURIE, "content"));
 
+    public static final LinkRelation HIGHLIGHT = HalLinkRelation.curied(CURIE, "highlight");
+    public static final LinkRelation MATCH_CONTEXT = HalLinkRelation.curied(CURIE, "match-context");
+
 }

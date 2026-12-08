@@ -5,10 +5,13 @@ import com.contentgrid.appserver.application.model.Entity;
 import com.contentgrid.appserver.application.model.i18n.UserLocales;
 import com.contentgrid.appserver.application.model.links.LinkIdentity.NamedLink;
 import com.contentgrid.appserver.application.model.values.EntityName;
+import com.contentgrid.appserver.domain.EntityHighlight;
 import com.contentgrid.appserver.domain.data.EntityInstance;
+import com.contentgrid.appserver.domain.include.Include;
 import com.contentgrid.appserver.domain.include.Includes;
 import com.contentgrid.appserver.domain.paging.ResultSlice;
 import com.contentgrid.appserver.domain.paging.cursor.EncodedCursorPagination;
+import com.contentgrid.appserver.domain.values.EntityId;
 import com.contentgrid.appserver.domain.values.RelationIdentity;
 import com.contentgrid.appserver.rest.VersionConstraintArgumentResolver;
 import com.contentgrid.appserver.rest.entity.assembler.EntityDataRepresentationModelAssembler.EntityContext;
@@ -53,6 +56,12 @@ public class EntityDataRepresentationModelAssembler implements RepresentationMod
         var id = entityData.getIdentity().getEntityId();
 
         var model = EntityDataRepresentationModel.from(entityData);
+        if (context.includes() != null && context.includes().contains(Include.HIGHLIGHT)) {
+            model.setHighlights(context.highlights.getOrDefault(id, List.of()).stream()
+                    .map(HighlightRepresentationModel::from)
+                    .toList()
+            );
+        }
         var selfLink = context.linkFactoryProvider()
                 .toItem(entityData.getIdentity())
                 .withSelfRel();
@@ -105,6 +114,7 @@ public class EntityDataRepresentationModelAssembler implements RepresentationMod
             // use current pagination instead of pagination from request
             context = context.withPagination(pagination);
         }
+        context = context.withHighlights(slice.getHighlights());
         Link selfLink = getCollectionSelfLink(context);
         var slicedModel = slicedResourcesAssembler.toModel(slice, this.withContext(context), Optional.of(selfLink));
         slicedModel.add(getEntityProfileLink(context));
@@ -153,7 +163,8 @@ public class EntityDataRepresentationModelAssembler implements RepresentationMod
                 linkFactoryProvider,
                 params,
                 pagination,
-                includes
+                includes,
+                Map.of()
         ));
     }
 
@@ -206,7 +217,8 @@ public class EntityDataRepresentationModelAssembler implements RepresentationMod
             LinkFactoryProvider linkFactoryProvider,
             MultiValueMap<String, String> params,
             @With EncodedCursorPagination pagination,
-            @With Includes includes
+            @With Includes includes,
+            @With Map<EntityId, List<EntityHighlight>> highlights
     ) {
         HalFormsTemplateGenerator templateGenerator() {
             return new HalFormsTemplateGenerator(application, userLocales, linkFactoryProvider);
