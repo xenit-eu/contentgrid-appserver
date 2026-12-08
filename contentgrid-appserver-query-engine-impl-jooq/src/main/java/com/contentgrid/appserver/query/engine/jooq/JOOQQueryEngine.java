@@ -35,6 +35,7 @@ import com.contentgrid.appserver.query.engine.api.UpdateResult;
 import com.contentgrid.appserver.query.engine.api.data.EntityCreateData;
 import com.contentgrid.appserver.query.engine.api.data.EntityData;
 import com.contentgrid.appserver.query.engine.api.data.HighlightData;
+import com.contentgrid.appserver.query.engine.api.data.HighlightResult;
 import com.contentgrid.appserver.query.engine.api.data.OffsetData;
 import com.contentgrid.appserver.query.engine.api.data.QueryPageData;
 import com.contentgrid.appserver.query.engine.api.data.RelationData;
@@ -143,7 +144,7 @@ public class JOOQQueryEngine implements QueryEngine {
         var highlightFields = new ArrayList<Field<?>>();
         for (int i = 0; i < highlights.size(); i++) {
             HighlightData highlight = highlights.get(i);
-            var highlightAlias = "_hl_" + i;
+            var highlightAlias = EntityHighlightMapper.highlightAlias(i);
             RESOLVER.resolveHighlight(highlight.match(), highlightContext)
                     .ifPresent(f -> highlightFields.add(f.as(highlightAlias)));
         }
@@ -163,11 +164,25 @@ public class JOOQQueryEngine implements QueryEngine {
                     .intoMaps();
         }
 
+        List<EntityAndHighlights> resultData = mapResults(entity, highlights, results);
+
         return SliceData.builder()
-                .entities(results.stream()
-                        .map(result -> EntityDataMapper.from(entity, result))
-                        .toList())
+                .entities(resultData.stream().map(EntityAndHighlights::entity).toList())
+                .highlights(resultData.stream()
+                        .filter(d -> !d.highlights().isEmpty())
+                        .collect(Collectors.toMap(d -> d.entity().getId(), EntityAndHighlights::highlights)))
                 .build();
+    }
+
+    private record EntityAndHighlights(EntityData entity, List<HighlightResult> highlights) {}
+
+    private static List<EntityAndHighlights> mapResults(Entity entity, List<HighlightData> highlights,
+            List<Map<String, Object>> results) {
+        return results.stream().map(result -> {
+           EntityData entityData = EntityDataMapper.from(entity, result);
+           List<HighlightResult> highlightResults = EntityHighlightMapper.from(highlights, result);
+           return new EntityAndHighlights(entityData, highlightResults);
+        }).toList();
     }
 
     private record OffsetAndLimit(long offset, int limit) {}

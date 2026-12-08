@@ -70,7 +70,10 @@ import com.contentgrid.appserver.query.engine.api.data.CompositeAttributeData;
 import com.contentgrid.appserver.query.engine.api.data.EntityCreateData;
 import com.contentgrid.appserver.query.engine.api.data.EntityData;
 import com.contentgrid.appserver.query.engine.api.data.HighlightData;
+import com.contentgrid.appserver.query.engine.api.data.HighlightResult;
+import com.contentgrid.appserver.query.engine.api.data.MatchContext;
 import com.contentgrid.appserver.query.engine.api.data.OffsetData;
+import com.contentgrid.appserver.query.engine.api.data.Range;
 import com.contentgrid.appserver.query.engine.api.data.SimpleAttributeData;
 import com.contentgrid.appserver.query.engine.api.data.SortData;
 import com.contentgrid.appserver.query.engine.api.data.SortData.Direction;
@@ -105,6 +108,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
@@ -920,16 +924,85 @@ class JOOQQueryEngineTest {
         assertThrows(InvalidThunkExpressionException.class, () -> queryEngine.findAll(APPLICATION, INVOICE, expression, null, DEFAULT_PAGE_DATA, List.of()));
     }
 
+    private static ThunkExpression<Boolean> productDescriptionFts(String value) {
+        return SearchComparison.contentGridFullTextSearchMatch(
+                SymbolicReference.of(ENTITY_VAR, SymbolicReference.path("description")),
+                Scalar.of(value), Locale.ENGLISH);
+    }
+
     @Test
     void findAllFullTextSearchWithHighlights() {
-        var expression = SearchComparison.contentGridFullTextSearchMatch(
-                SymbolicReference.of(ENTITY_VAR, SymbolicReference.path("description")),
-                Scalar.of("query"), Locale.ENGLISH);
-        var highlights = List.of(new HighlightData(PRODUCT_DESCRIPTION_FTS, List.of("query")));
+        var expression = productDescriptionFts("query");
+        var highlights = List.of(new HighlightData(PRODUCT_DESCRIPTION_FTS.getName(), expression));
 
         var slice = queryEngine.findAll(APPLICATION, PRODUCT, expression, null, DEFAULT_PAGE_DATA, highlights);
 
         assertThat(slice.getEntities()).extracting(EntityData::getId).containsExactly(PRODUCT1_ID);
+        // "query" matches the stemmed variant "queried"
+        assertThat(slice.getHighlights()).containsExactly(Map.entry(PRODUCT1_ID, List.of(
+                new HighlightResult(PRODUCT_DESCRIPTION_FTS.getName(), false, List.of(
+                        new MatchContext("test description to be queried", 0, null, List.of(new Range(23, 30)))
+                ))
+        )));
+    }
+
+    @Test
+    void findAllFullTextSearchWithHighlightsMultipleValues() {
+        var expression = LogicalOperation.disjunction(List.of(
+                productDescriptionFts("query"),
+                productDescriptionFts("descriptions")
+        ));
+        var highlights = List.of(new HighlightData(PRODUCT_DESCRIPTION_FTS.getName(), expression));
+
+        var slice = queryEngine.findAll(APPLICATION, PRODUCT, expression, null, DEFAULT_PAGE_DATA, highlights);
+
+        // All values of one search parameter are marked in a single result
+        assertThat(slice.getHighlights()).containsExactly(Map.entry(PRODUCT1_ID, List.of(
+                new HighlightResult(PRODUCT_DESCRIPTION_FTS.getName(), false, List.of(
+                        new MatchContext("test description to be queried", 0, null,
+                                List.of(new Range(5, 16), new Range(23, 30)))
+                ))
+        )));
+    }
+
+    @Test
+    void findAllWithHighlightsOmitsEntitiesWithoutMatch() {
+        // Every product is returned, but only PRODUCT1 has a description containing the term
+        var highlights = List.of(new HighlightData(PRODUCT_DESCRIPTION_FTS.getName(), productDescriptionFts("query")));
+
+        var slice = queryEngine.findAll(APPLICATION, PRODUCT, TRUE_EXPRESSION, null, DEFAULT_PAGE_DATA, highlights);
+
+        assertThat(slice.getEntities()).extracting(EntityData::getId)
+                .containsExactlyInAnyOrder(PRODUCT1_ID, PRODUCT2_ID, PRODUCT3_ID);
+        assertThat(slice.getHighlights()).containsOnlyKeys(PRODUCT1_ID);
+    }
+
+    @Test
+    void findAllWithUnsupportedHighlightReturnsNoHighlights() {
+        var expression = SearchComparison.normalizedEqual(
+                SymbolicReference.of(ENTITY_VAR, SymbolicReference.path("code")),
+                Scalar.of("code_1"));
+        var highlights = List.of(new HighlightData(FilterName.of("code"), expression));
+
+        var slice = queryEngine.findAll(APPLICATION, PRODUCT, expression, null, DEFAULT_PAGE_DATA, highlights);
+
+        assertThat(slice.getEntities()).extracting(EntityData::getId).containsExactly(PRODUCT1_ID);
+        assertThat(slice.getHighlights()).isEmpty();
+    }
+
+    @Test
+    void findAllWithHighlightAcrossRelationReturnsNoHighlights() {
+        var expression = SearchComparison.contentGridFullTextSearchMatch(
+                SymbolicReference.of(ENTITY_VAR, SymbolicReference.path("products"), SymbolicReference.pathVar("x"),
+                        SymbolicReference.path("description")),
+                Scalar.of("query"), Locale.ENGLISH);
+        var highlights = List.of(new HighlightData(FilterName.of("products.description~fts"), expression));
+
+        // Highlights over relation paths are not supported yet; they must not break the query
+        var slice = queryEngine.findAll(APPLICATION, INVOICE, expression, null, DEFAULT_PAGE_DATA, highlights);
+
+        assertThat(slice.getEntities()).extracting(EntityData::getId).containsExactly(INVOICE1_ID);
+        assertThat(slice.getHighlights()).isEmpty();
     }
 
     static Stream<EntityCreateData> validCreateData() {
