@@ -51,6 +51,7 @@ import com.contentgrid.appserver.domain.data.validation.RelationRequiredValidati
 import com.contentgrid.appserver.domain.data.validation.RequiredAttributeConstraintValidator;
 import com.contentgrid.appserver.domain.data.validation.TextSetValidator;
 import com.contentgrid.appserver.domain.data.validation.ValidationExceptionCollector;
+import com.contentgrid.appserver.domain.include.Include;
 import com.contentgrid.appserver.domain.include.Includes;
 import com.contentgrid.appserver.domain.paging.PageBasedPagination;
 import com.contentgrid.appserver.domain.paging.ResultSlice;
@@ -78,6 +79,7 @@ import com.contentgrid.appserver.query.engine.api.data.AttributeData;
 import com.contentgrid.appserver.query.engine.api.data.CompositeAttributeData;
 import com.contentgrid.appserver.query.engine.api.data.EntityCreateData;
 import com.contentgrid.appserver.query.engine.api.data.EntityData;
+import com.contentgrid.appserver.query.engine.api.data.HighlightData;
 import com.contentgrid.appserver.query.engine.api.data.OffsetData;
 import com.contentgrid.appserver.query.engine.api.data.SimpleAttributeData;
 import com.contentgrid.appserver.query.engine.api.data.SortData;
@@ -192,7 +194,13 @@ public class DatamodelApiImpl implements DatamodelApi, EntityLinkApi {
             throws InvalidThunkExpressionException {
 
         var sort = pagination.getSort();
-        ThunkExpression<Boolean> filter = ThunkExpressionGenerator.from(application, entity, params);
+        var resolved = ThunkExpressionGenerator.resolve(application, entity, params);
+        var filter = ThunkExpressionGenerator.conjunction(resolved);
+        var highlights = includes.contains(Include.HIGHLIGHT)
+                ? resolved.stream().filter(ResolvedSearchParameter::highlightable)
+                  .map(p -> new HighlightData(p.name(), p.expression())).toList()
+                : List.<HighlightData>of();
+
         var fullFilter = LogicalOperation.conjunction(
                 filter,
                 authorizationContext.predicate()
@@ -203,7 +211,7 @@ public class DatamodelApiImpl implements DatamodelApi, EntityLinkApi {
 
         // Request one extra row, so we can see if it's present → there is a next page
         var page = new OffsetData(offsetData.getLimit() + 1, offsetData.getOffset());
-        var result = queryEngine.findAll(application, entity, fullFilter, sort, page);
+        var result = queryEngine.findAll(application, entity, fullFilter, sort, page, highlights);
         var hasNext = result.getEntities().size() > offsetData.getLimit();
 
         PaginationControls controls = EncodedCursorSupport.makeControls(cursorCodec, pagination, entity.getName(),

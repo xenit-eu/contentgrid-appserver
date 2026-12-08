@@ -43,8 +43,11 @@ import lombok.experimental.UtilityClass;
 @UtilityClass
 public class ThunkExpressionGenerator {
 
-    static ThunkExpression<Boolean> from(Application application, Entity entity, Map<String, List<String>> params) {
-        List<ThunkExpression<Boolean>> expressions = new ArrayList<>();
+    /**
+     * Resolve the search parameters in the parameter map
+     */
+    static List<ResolvedSearchParameter> resolve(Application application, Entity entity, Map<String, List<String>> params) {
+        List<ResolvedSearchParameter> resolvedParameters = new ArrayList<>();
         var variableGenerator = new VariableGenerator();
         var collector = new ValidationExceptionCollector<>(InvalidFilterParameterException.class);
 
@@ -77,28 +80,37 @@ public class ThunkExpressionGenerator {
                     }
 
                     if (!parsedValues.isEmpty()) {
-                        expressions.add(createExpression(variableGenerator, application, entity, attributeSearchFilter,
-                                parsedValues));
+                        ThunkExpression<Boolean> expression = createExpression(
+                                variableGenerator, application, entity,
+                                attributeSearchFilter, parsedValues
+                        );
+                        resolvedParameters.add(new ResolvedSearchParameter(searchFilter.getName(), expression, attributeSearchFilter.supportsHighlighting(attribute)));
                     }
                 }
             }
         });
         collector.rethrow();
+        return resolvedParameters;
+    }
 
+    static ThunkExpression<Boolean> conjunction(List<ResolvedSearchParameter> resolvedParameters) {
         // If no valid expressions were created, return a "true" expression
-        if (expressions.isEmpty()) {
+        if (resolvedParameters.isEmpty()) {
             return Scalar.of(true);
         }
 
         // If there's only one expression, return it
-        if (expressions.size() == 1) {
-            return expressions.getFirst();
+        if (resolvedParameters.size() == 1) {
+            return resolvedParameters.getFirst().expression();
         }
 
         // Otherwise, create a conjunction (AND) of all expressions
-        return LogicalOperation.conjunction(expressions.stream());
+        return LogicalOperation.conjunction(resolvedParameters.stream().map(ResolvedSearchParameter::expression));
     }
 
+    static ThunkExpression<Boolean> from(Application application, Entity entity, Map<String, List<String>> params) {
+        return conjunction(resolve(application, entity, params));
+    }
 
     private static Scalar<?> parseValueToScalar(Attribute attribute, String value) {
         return switch (attribute) {

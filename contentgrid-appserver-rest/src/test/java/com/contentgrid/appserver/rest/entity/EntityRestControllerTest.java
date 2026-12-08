@@ -1649,7 +1649,7 @@ class EntityRestControllerTest {
             mockMvc.perform(get("/products?_include=nonsense").accept(MediaTypes.HAL_JSON))
                     .andExpect(ProblemDetailsMockMvcMatchers.problemDetails()
                             .withStatusCode(HttpStatus.BAD_REQUEST)
-                            .withType("https://contentgrid.cloud/problems/invalid-query-parameter/includes/format")
+                            .withType("https://contentgrid.cloud/problems/invalid-query-parameter/includes")
                             .withTitle("Includes query parameter has an invalid format")
                             .withField("query_parameter", "_include")
                             .withField("format_error", f -> assertThat(f).isNotNull())

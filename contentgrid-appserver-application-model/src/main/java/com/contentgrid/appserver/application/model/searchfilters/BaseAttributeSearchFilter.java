@@ -72,4 +72,12 @@ public abstract class BaseAttributeSearchFilter implements SearchFilter {
      */
     public abstract boolean supports(Attribute attribute);
 
+    /**
+     * Determines if this search filter supports highlighting results for the given attribute.
+     * Note that highlighting support also requires regular support of course.
+     *
+     * @param attribute the attribute to check support for
+     * @return true if the attribute is supported, false otherwise
+     */
+    public abstract boolean supportsHighlighting(Attribute attribute);
 }

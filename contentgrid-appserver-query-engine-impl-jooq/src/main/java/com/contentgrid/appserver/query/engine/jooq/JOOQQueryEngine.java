@@ -34,6 +34,7 @@ import com.contentgrid.appserver.query.engine.api.UpdateEventConsumer;
 import com.contentgrid.appserver.query.engine.api.UpdateResult;
 import com.contentgrid.appserver.query.engine.api.data.EntityCreateData;
 import com.contentgrid.appserver.query.engine.api.data.EntityData;
+import com.contentgrid.appserver.query.engine.api.data.HighlightData;
 import com.contentgrid.appserver.query.engine.api.data.OffsetData;
 import com.contentgrid.appserver.query.engine.api.data.QueryPageData;
 import com.contentgrid.appserver.query.engine.api.data.RelationData;
@@ -115,7 +116,8 @@ public class JOOQQueryEngine implements QueryEngine {
 
     @Override
     public SliceData findAll(@NonNull Application application, @NonNull Entity entity,
-            @NonNull ThunkExpression<Boolean> expression, SortData sortData, @NonNull QueryPageData page) throws QueryEngineException {
+                             @NonNull ThunkExpression<Boolean> expression, SortData sortData, @NonNull QueryPageData page,
+                             @NonNull List<HighlightData> highlights) throws QueryEngineException {
         var dslContext = resolver.resolve(application);
         var context = new JOOQContext(application, entity);
         var alias = context.getRootAlias();
@@ -127,13 +129,39 @@ public class JOOQQueryEngine implements QueryEngine {
         var offsetAndLimit = convertPageData(page);
 
         var condition = RESOLVER.resolveExpression(expression, context);
-        var results = dslContext.selectFrom(table)
+        // Build inner query, highlights are built on top of it
+        var inner = dslContext.selectFrom(table)
                 .where(condition)
                 .orderBy(orderBy)
                 .offset(offsetAndLimit.offset())
-                .limit(offsetAndLimit.limit())
-                .fetch()
-                .intoMaps();
+                .limit(offsetAndLimit.limit());
+
+        // A new context is needed for highlighting, since the expression's variable names are
+        // already recorded in the main context.
+        var highlightContext = new JOOQContext(application, entity);
+        // Collect all fields with highlighting (and give them a unique alias)
+        var highlightFields = new ArrayList<Field<?>>();
+        for (int i = 0; i < highlights.size(); i++) {
+            HighlightData highlight = highlights.get(i);
+            var highlightAlias = "_hl_" + i;
+            RESOLVER.resolveHighlight(highlight.match(), highlightContext)
+                    .ifPresent(f -> highlightFields.add(f.as(highlightAlias)));
+        }
+
+        List<Map<String, Object>> results;
+        // Only add the outer query when any highlights were added, otherwise just run the plain query
+        if (highlightFields.isEmpty()) {
+            results = inner.fetch().intoMaps();
+        } else {
+            // The resolved columns are qualified with the root alias, so the page subquery has to have this same alias
+            var pageTable = inner.asTable(DSL.name(highlightContext.getRootAlias().getValue()));
+            results = dslContext.select(pageTable.asterisk())
+                    .select(highlightFields)
+                    .from(pageTable)
+                    .orderBy(orderBy)// Repeated, since the order of the subquery is not guaranteed to be preserved
+                    .fetch()
+                    .intoMaps();
+        }
 
         return SliceData.builder()
                 .entities(results.stream()

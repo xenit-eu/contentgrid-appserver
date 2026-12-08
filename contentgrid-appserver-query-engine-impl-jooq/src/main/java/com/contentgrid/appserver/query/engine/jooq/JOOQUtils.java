@@ -14,6 +14,8 @@ import com.contentgrid.appserver.query.engine.jooq.strategy.HasSourceTableColumn
 import com.contentgrid.appserver.query.engine.jooq.strategy.JOOQRelationStrategyFactory;
 import java.lang.reflect.Array;
 import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Stream;
@@ -31,6 +33,13 @@ import org.jooq.impl.SQLDataType;
 public class JOOQUtils {
 
     private static final DataType<String[]> TEXT_ARRAY = SQLDataType.CLOB.getArrayDataType();
+
+    private static final DataType<Object> TSQUERY = SQLDataType.OTHER;
+
+    public static final char HIGHLIGHT_START = '\u0002';
+    public static final char HIGHLIGHT_STOP = '\u0003';
+
+    private static final String HEADLINE_OPTIONS = "HighlightAll=true, StartSel=%c, StopSel=%c".formatted(HIGHLIGHT_START, HIGHLIGHT_STOP);
 
     public static Table<?> resolveTable(Entity entity) {
         return resolveTable(entity.getTable());
@@ -132,9 +141,38 @@ public class JOOQUtils {
     }
 
     @Allow.PlainSQL
-    public static Condition generateFTSCondition(@NonNull Field<?> left, @NonNull Field<?> right, @NonNull String language) {
+    public static Condition generateFTSCondition(@NonNull Field<?> left, @NonNull Field<String> right, @NonNull String language) {
         var langParam = DSL.inline(language);
-        return DSL.condition("to_tsvector(?, ?) @@ websearch_to_tsquery(?, ?)", langParam, left, langParam, right);
+        Field<Object> query = websearchToTsquery(language, right);
+        return DSL.condition("to_tsvector(?, ?) @@ ?", langParam, left, query);
+    }
+
+    public static Field<Object> websearchToTsquery(@NonNull String language, @NonNull Field<String> query) {
+        return DSL.function(DSL.name("websearch_to_tsquery"), TSQUERY, DSL.inline(language), query);
+    }
+
+    @Allow.PlainSQL
+    private static Field<Object> tsqueryOr(Field<Object> left, Field<Object> right) {
+        return DSL.field("(? || ?)", TSQUERY, left, right);
+    }
+
+    public static @NonNull String ftsLanguage(@NonNull Locale locale) {
+        return locale.getDisplayLanguage(Locale.ENGLISH);
+    }
+
+    /**
+     * Marks every match of the given values in the requested column with HIGHLIGHT_START/HIGHLIGHT_STOP.
+     */
+    public static Field<String> headline(@NonNull Field<?> column,
+                                         @NonNull List<Field<?>> values,
+                                         @NonNull String language) {
+        var query = values.stream()
+                // Normalized, just like in the FTS condition
+                .map(v -> websearchToTsquery(language, prefixSearchNormalize(v)))
+                .reduce(JOOQUtils::tsqueryOr)
+                .orElseThrow(() -> new IllegalArgumentException("headline needs at least one search value"));
+        return DSL.function(DSL.name("ts_headline"), SQLDataType.CLOB,
+                DSL.inline(language), column, query, DSL.inline(HEADLINE_OPTIONS));
     }
 
     @Allow.PlainSQL

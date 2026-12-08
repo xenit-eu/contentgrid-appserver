@@ -37,6 +37,7 @@ import com.contentgrid.appserver.application.model.relations.flags.HiddenEndpoin
 import com.contentgrid.appserver.application.model.relations.flags.RequiredEndpointFlag;
 import com.contentgrid.appserver.application.model.searchfilters.AttributeSearchFilter;
 import com.contentgrid.appserver.application.model.searchfilters.AttributeSearchFilter.Operation;
+import com.contentgrid.appserver.application.model.searchfilters.FullTextSearchAttributeSearchFilter;
 import com.contentgrid.appserver.application.model.sortable.SortableField;
 import com.contentgrid.appserver.application.model.values.ApplicationName;
 import com.contentgrid.appserver.application.model.values.AttributeName;
@@ -68,6 +69,7 @@ import com.contentgrid.appserver.query.engine.api.data.AttributeData;
 import com.contentgrid.appserver.query.engine.api.data.CompositeAttributeData;
 import com.contentgrid.appserver.query.engine.api.data.EntityCreateData;
 import com.contentgrid.appserver.query.engine.api.data.EntityData;
+import com.contentgrid.appserver.query.engine.api.data.HighlightData;
 import com.contentgrid.appserver.query.engine.api.data.OffsetData;
 import com.contentgrid.appserver.query.engine.api.data.SimpleAttributeData;
 import com.contentgrid.appserver.query.engine.api.data.SortData;
@@ -102,6 +104,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
@@ -306,6 +309,11 @@ class JOOQQueryEngineTest {
             .type(Type.TEXT)
             .build();
 
+    private static final FullTextSearchAttributeSearchFilter PRODUCT_DESCRIPTION_FTS = FullTextSearchAttributeSearchFilter.builder()
+            .name(FilterName.of("description~fts"))
+            .attribute(PRODUCT_DESCRIPTION)
+            .locale(Locale.ENGLISH)
+            .build();
 
     private static final Entity PRODUCT = Entity.builder()
             .name(EntityName.of("product"))
@@ -319,6 +327,7 @@ class JOOQQueryEngineTest {
                     .name(FilterName.of("code"))
                     .attribute(PRODUCT_CODE)
                     .build())
+            .searchFilter(PRODUCT_DESCRIPTION_FTS)
             .build();
 
     private static final Entity ADDRESS = Entity.builder()
@@ -581,7 +590,7 @@ class JOOQQueryEngineTest {
                 .execute();
         dslContext.insertInto(DSL.table(DSL.name("product")),
                         DSL.field(DSL.name("id"), UUID.class), DSL.field(DSL.name("code"), String.class), DSL.field(DSL.name("description"), String.class))
-                .values(PRODUCT1_ID.getValue(), "code_1", "test description")
+                .values(PRODUCT1_ID.getValue(), "code_1", "test description to be queried")
                 .values(PRODUCT2_ID.getValue(), "code_2", "")
                 .values(PRODUCT3_ID.getValue(), "code_3", null)
                 .execute();
@@ -597,7 +606,7 @@ class JOOQQueryEngineTest {
     }
 
     void assertEntitiesUnchanged(Entity entity, List<EntityId> expected) {
-        var results = queryEngine.findAll(APPLICATION, entity, Scalar.of(true), null, DEFAULT_PAGE_DATA);
+        var results = queryEngine.findAll(APPLICATION, entity, Scalar.of(true), null, DEFAULT_PAGE_DATA, List.of());
         var resultList = results.getEntities().stream().map(EntityData::getId).toList();
         assertEquals(expected.size(), resultList.size());
         assertTrue(resultList.containsAll(expected));
@@ -813,7 +822,7 @@ class JOOQQueryEngineTest {
     @ParameterizedTest
     @MethodSource("validExpressions")
     void findAllValidExpression(ThunkExpression<Boolean> expression) {
-        var slice = queryEngine.findAll(APPLICATION, INVOICE, expression, null, DEFAULT_PAGE_DATA);
+        var slice = queryEngine.findAll(APPLICATION, INVOICE, expression, null, DEFAULT_PAGE_DATA, List.of());
         var results = slice.getEntities();
 
         assertThat(results).extracting(EntityData::getId)
@@ -908,7 +917,19 @@ class JOOQQueryEngineTest {
     @ParameterizedTest
     @MethodSource("invalidExpressions")
     void findAllInvalidExpression(ThunkExpression<Boolean> expression) {
-        assertThrows(InvalidThunkExpressionException.class, () -> queryEngine.findAll(APPLICATION, INVOICE, expression, null, DEFAULT_PAGE_DATA));
+        assertThrows(InvalidThunkExpressionException.class, () -> queryEngine.findAll(APPLICATION, INVOICE, expression, null, DEFAULT_PAGE_DATA, List.of()));
+    }
+
+    @Test
+    void findAllFullTextSearchWithHighlights() {
+        var expression = SearchComparison.contentGridFullTextSearchMatch(
+                SymbolicReference.of(ENTITY_VAR, SymbolicReference.path("description")),
+                Scalar.of("query"), Locale.ENGLISH);
+        var highlights = List.of(new HighlightData(PRODUCT_DESCRIPTION_FTS, List.of("query")));
+
+        var slice = queryEngine.findAll(APPLICATION, PRODUCT, expression, null, DEFAULT_PAGE_DATA, highlights);
+
+        assertThat(slice.getEntities()).extracting(EntityData::getId).containsExactly(PRODUCT1_ID);
     }
 
     static Stream<EntityCreateData> validCreateData() {
@@ -1145,7 +1166,7 @@ class JOOQQueryEngineTest {
         assertEquals(List.of(), emptyTags.getValue());
 
         // The collection listing uses an untyped select; the array column must come back identically
-        var slice = queryEngine.findAll(TEXT_SET_APPLICATION, DOCUMENT, TRUE_EXPRESSION, null, DEFAULT_PAGE_DATA);
+        var slice = queryEngine.findAll(TEXT_SET_APPLICATION, DOCUMENT, TRUE_EXPRESSION, null, DEFAULT_PAGE_DATA, List.of());
         assertThat(slice.getEntities())
                 .extracting(entity -> assertInstanceOf(SimpleAttributeData.class,
                         entity.getAttributeByName(DOCUMENT_TAGS.getName()).orElseThrow()).getValue())
@@ -2230,7 +2251,7 @@ class JOOQQueryEngineTest {
                     );
                 }
                 var slice = queryEngine.findAll(APPLICATION, APPLICATION.getRelationTargetEntity(relation), expression,
-                        null, DEFAULT_PAGE_DATA);
+                        null, DEFAULT_PAGE_DATA, List.of());
                 assertTrue(slice.getEntities().isEmpty());
             } else {
                 // TODO: How do we validate this?
@@ -2602,7 +2623,7 @@ class JOOQQueryEngineTest {
         // Ascending by invoice number
         var slice = queryEngine.findAll(APPLICATION, INVOICE, Scalar.of(true), new SortData(List.of(
                 new SortData.FieldSort(Direction.ASC, SortableName.of("invoice_num"))
-        )), DEFAULT_PAGE_DATA);
+        )), DEFAULT_PAGE_DATA, List.of());
         assertEquals(INVOICE1_ID, slice.getEntities().get(0).getId());
         assertEquals(INVOICE2_ID, slice.getEntities().get(1).getId());
         assertEquals(INVOICE3_ID, slice.getEntities().get(2).getId());
@@ -2610,7 +2631,7 @@ class JOOQQueryEngineTest {
         // Descending by invoice number
         slice = queryEngine.findAll(APPLICATION, INVOICE, Scalar.of(true), new SortData(List.of(
                 new SortData.FieldSort(Direction.DESC, SortableName.of("invoice_num"))
-        )), DEFAULT_PAGE_DATA);
+        )), DEFAULT_PAGE_DATA, List.of());
         assertEquals(INVOICE3_ID, slice.getEntities().get(0).getId());
         assertEquals(INVOICE2_ID, slice.getEntities().get(1).getId());
         assertEquals(INVOICE1_ID, slice.getEntities().get(2).getId());
@@ -2618,7 +2639,7 @@ class JOOQQueryEngineTest {
         // Ascending by amount
         slice = queryEngine.findAll(APPLICATION, INVOICE, Scalar.of(true), new SortData(List.of(
                 new SortData.FieldSort(Direction.ASC, SortableName.of("amount"))
-        )), DEFAULT_PAGE_DATA);
+        )), DEFAULT_PAGE_DATA, List.of());
         assertEquals(INVOICE3_ID, slice.getEntities().get(0).getId());
         assertEquals(INVOICE2_ID, slice.getEntities().get(1).getId());
         assertEquals(INVOICE1_ID, slice.getEntities().get(2).getId());
@@ -2626,7 +2647,7 @@ class JOOQQueryEngineTest {
         // Descending by amount
         slice = queryEngine.findAll(APPLICATION, INVOICE, Scalar.of(true), new SortData(List.of(
                 new SortData.FieldSort(Direction.DESC, SortableName.of("amount"))
-        )), DEFAULT_PAGE_DATA);
+        )), DEFAULT_PAGE_DATA, List.of());
         assertEquals(INVOICE1_ID, slice.getEntities().get(0).getId());
         assertEquals(INVOICE2_ID, slice.getEntities().get(1).getId());
         assertEquals(INVOICE3_ID, slice.getEntities().get(2).getId());
@@ -2645,7 +2666,7 @@ class JOOQQueryEngineTest {
         // Ascending by filesize
         var slice = queryEngine.findAll(APPLICATION, INVOICE, Scalar.of(true), new SortData(List.of(
                 new SortData.FieldSort(Direction.ASC, SortableName.of("content_length"))
-        )), DEFAULT_PAGE_DATA);
+        )), DEFAULT_PAGE_DATA, List.of());
 
         assertEquals(INVOICE1_ID, slice.getEntities().get(0).getId());
         assertEquals(INVOICE3_ID, slice.getEntities().get(1).getId());
@@ -2654,7 +2675,7 @@ class JOOQQueryEngineTest {
         // Descending by filesize
         slice = queryEngine.findAll(APPLICATION, INVOICE, Scalar.of(true), new SortData(List.of(
                 new SortData.FieldSort(Direction.DESC, SortableName.of("content_length"))
-        )), DEFAULT_PAGE_DATA);
+        )), DEFAULT_PAGE_DATA, List.of());
 
         assertEquals(INVOICE2_ID, slice.getEntities().get(0).getId());
         assertEquals(INVOICE3_ID, slice.getEntities().get(1).getId());
@@ -2676,25 +2697,25 @@ class JOOQQueryEngineTest {
                 .getAttributeByName(PRODUCT_CODE.getName()).get()).getValue();
 
         // Validate limits work
-        var firstPage = queryEngine.findAll(APPLICATION, PRODUCT, Scalar.of(true), null, new OffsetData(40, 0));
+        var firstPage = queryEngine.findAll(APPLICATION, PRODUCT, Scalar.of(true), null, new OffsetData(40, 0), List.of());
         assertEquals(40, firstPage.getEntities().size());
         assertEquals("code_0000", getCode.apply(firstPage.getEntities().getFirst()));
         assertEquals("code_0039", getCode.apply(firstPage.getEntities().getLast()));
 
         // Validate offsets work
-        var fourthPage = queryEngine.findAll(APPLICATION, PRODUCT, Scalar.of(true), null, new OffsetData(20, 60));
+        var fourthPage = queryEngine.findAll(APPLICATION, PRODUCT, Scalar.of(true), null, new OffsetData(20, 60), List.of());
         assertEquals(20, fourthPage.getEntities().size());
         assertEquals("code_0060", getCode.apply(fourthPage.getEntities().getFirst()));
         assertEquals("code_0079", getCode.apply(fourthPage.getEntities().getLast()));
 
         // Validate page info near the end is correct
-        var lastPage = queryEngine.findAll(APPLICATION, PRODUCT, Scalar.of(true), null, new OffsetData(20, 9990));
+        var lastPage = queryEngine.findAll(APPLICATION, PRODUCT, Scalar.of(true), null, new OffsetData(20, 9990), List.of());
         assertEquals(10, lastPage.getEntities().size());
         assertEquals("code_9990", getCode.apply(lastPage.getEntities().getFirst()));
         assertEquals("code_9999", getCode.apply(lastPage.getEntities().getLast()));
 
         // Validate page info beyond end is empty
-        var emptyPage = queryEngine.findAll(APPLICATION, PRODUCT, Scalar.of(true), null, new OffsetData(20, 10_010));
+        var emptyPage = queryEngine.findAll(APPLICATION, PRODUCT, Scalar.of(true), null, new OffsetData(20, 10_010), List.of());
         assertEquals(0, emptyPage.getEntities().size());
     }
 
@@ -2707,9 +2728,9 @@ class JOOQQueryEngineTest {
 
         queryEngine.create(APPLICATION, createOrder, TRUE_EXPRESSION, createEventConsumer);
 
-        var orders = queryEngine.findAll(APPLICATION, ORDER, Comparison.areEqual(SymbolicReference.parse("entity.order"), Scalar.of("TEST")), null, new OffsetData(40, 0));
+        var orders = queryEngine.findAll(APPLICATION, ORDER, Comparison.areEqual(SymbolicReference.parse("entity.order"), Scalar.of("TEST")), null, new OffsetData(40, 0), List.of());
         assertEquals(1, orders.getEntities().size());
-        orders = queryEngine.findAll(APPLICATION, ORDER, Comparison.notEqual(SymbolicReference.parse("entity.order"), Scalar.of("TEST")), null, new OffsetData(40, 0));
+        orders = queryEngine.findAll(APPLICATION, ORDER, Comparison.notEqual(SymbolicReference.parse("entity.order"), Scalar.of("TEST")), null, new OffsetData(40, 0), List.of());
         assertEquals(0, orders.getEntities().size());
     }
 

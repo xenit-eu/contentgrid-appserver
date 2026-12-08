@@ -27,6 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 
@@ -1721,7 +1722,7 @@ class DatamodelApiImplTest {
         @Test
         void findAllWithPaging() {
             ArgumentCaptor<QueryPageData> paginationArg = ArgumentCaptor.forClass(QueryPageData.class);
-            Mockito.when(queryEngine.findAll(any(), any(), any(), any(), paginationArg.capture()))
+            Mockito.when(queryEngine.findAll(any(), any(), any(), any(), paginationArg.capture(), anyList()))
                     .thenAnswer(invocation -> fakeFindAll(paginationArg.getValue()));
 
             mockCount();
@@ -1758,7 +1759,7 @@ class DatamodelApiImplTest {
         @Test
         void findAllWithPagingAndLimits() {
             ArgumentCaptor<QueryPageData> paginationArg = ArgumentCaptor.forClass(QueryPageData.class);
-            Mockito.when(queryEngine.findAll(any(), any(), any(), any(), paginationArg.capture()))
+            Mockito.when(queryEngine.findAll(any(), any(), any(), any(), paginationArg.capture(), anyList()))
                     .thenAnswer(invocation -> fakeFindAll(paginationArg.getValue()));
 
             mockCount();
@@ -1799,7 +1800,7 @@ class DatamodelApiImplTest {
                     SearchComparison.areEqual(SymbolicReference.parse("entity.confidentiality"), Scalar.of("public")),
                     Scalar.of(true)
             );
-            Mockito.when(queryEngine.findAll(any(), any(), eq(filter), any(), paginationArg.capture()))
+            Mockito.when(queryEngine.findAll(any(), any(), eq(filter), any(), paginationArg.capture(), anyList()))
                     .thenAnswer(invocation -> fakeFindAll(paginationArg.getValue(),
                             data -> getConfidentiality(data).equals("public")
                     ));
@@ -1833,7 +1834,7 @@ class DatamodelApiImplTest {
         void findAllWithPagingAndSorting() {
             ArgumentCaptor<QueryPageData> paginationArg = ArgumentCaptor.forClass(QueryPageData.class);
             SortData sort = new SortData(List.of(new FieldSort(Direction.DESC, SortableName.of("amount"))));
-            Mockito.when(queryEngine.findAll(any(), any(), any(), eq(sort), paginationArg.capture()))
+            Mockito.when(queryEngine.findAll(any(), any(), any(), eq(sort), paginationArg.capture(), anyList()))
                     .thenAnswer(invocation -> fakeFindAll(paginationArg.getValue(), Direction.DESC));
 
             mockCount();
@@ -1864,7 +1865,7 @@ class DatamodelApiImplTest {
         @Test
         void findAllWithPagingNavigation() {
             ArgumentCaptor<QueryPageData> paginationArg = ArgumentCaptor.forClass(QueryPageData.class);
-            Mockito.when(queryEngine.findAll(any(), any(), any(), any(), paginationArg.capture()))
+            Mockito.when(queryEngine.findAll(any(), any(), any(), any(), paginationArg.capture(), anyList()))
                     .thenAnswer(invocation -> fakeFindAll(paginationArg.getValue()));
 
             mockCount();
@@ -1955,7 +1956,7 @@ class DatamodelApiImplTest {
 
             // mock queryEngine
             ArgumentCaptor<QueryPageData> pageArg = ArgumentCaptor.forClass(QueryPageData.class);
-            Mockito.when(queryEngine.findAll(any(), any(), any(), any(), pageArg.capture()))
+            Mockito.when(queryEngine.findAll(any(), any(), any(), any(), pageArg.capture(), anyList()))
                     .thenAnswer(invocation -> fakeFindAll(pageArg.getValue(), exact));
 
             if (stubNeeded) {

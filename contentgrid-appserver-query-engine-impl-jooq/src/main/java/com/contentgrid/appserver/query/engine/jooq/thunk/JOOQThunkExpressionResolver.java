@@ -24,6 +24,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
@@ -54,6 +55,32 @@ public class JOOQThunkExpressionResolver {
                 DSL.condition((Field<Boolean>) expression.accept(VISITOR, ctx)));
     }
 
+    public Optional<Field<String>> resolveHighlight(ThunkExpression<Boolean> matchExpression, JOOQContext context) {
+        var searches = new ArrayList<SearchComparison.ContentGridFullTextSearch>();
+        collectFullTextSearches(matchExpression, searches);
+        if (searches.isEmpty()) {
+            return Optional.empty();
+        }
+        return context.withoutJoins(ctx -> {
+            // A filter targets one attribute, so the column and locale is the same for each value.
+            var first = searches.getFirst();
+            var column = first.getLeftTerm().accept(VISITOR, ctx);
+            var values = searches.stream()
+                    .<Field<?>>map(s -> s.getRightTerm().accept(VISITOR, ctx))
+                    .toList();
+            return JOOQUtils.headline(column, values, JOOQUtils.ftsLanguage(first.getLocale()));
+        });
+    }
+
+    private static void collectFullTextSearches(ThunkExpression<?> expr, List<SearchComparison.ContentGridFullTextSearch> out) {
+        // out parameter because this recurses
+        switch (expr) {
+            case SearchComparison.ContentGridFullTextSearch fts -> out.add(fts);
+            case FunctionExpression<?> f when f.getOperator() == Operator.OR ->
+                f.getTerms().forEach(t -> collectFullTextSearches(t, out));
+            default -> { }
+        }
+    }
 
     @Slf4j
     @RequiredArgsConstructor
@@ -314,7 +341,7 @@ public class JOOQThunkExpressionResolver {
                             var rightField = JOOQUtils.prefixSearchNormalize(right);
 
                             var locale = contentGridFullTextSearch.getLocale();
-                            var language = locale.getDisplayLanguage(ENGLISH);
+                            var language = JOOQUtils.ftsLanguage(locale);
 
                             yield generateFTSCondition(leftField, rightField, language);
                         }
@@ -465,6 +492,12 @@ public class JOOQThunkExpressionResolver {
         private Condition wrapJoins(Function<JOOQContext, Condition> conditionFunction) {
             return symbolicReferenceResolver.wrapJoins(resolver ->
                     conditionFunction.apply(new JOOQContext(resolver))
+            );
+        }
+
+        private Optional<Field<String>> withoutJoins(Function<JOOQContext, Field<String>> fieldFunction) {
+            return symbolicReferenceResolver.withoutJoins(resolver ->
+                fieldFunction.apply(new JOOQContext(resolver))
             );
         }
     }

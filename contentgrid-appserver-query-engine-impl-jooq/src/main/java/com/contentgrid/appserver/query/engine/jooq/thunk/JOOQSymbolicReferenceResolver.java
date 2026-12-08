@@ -94,6 +94,15 @@ class JOOQSymbolicReferenceResolver {
         return resolver.collect(condition);
     }
 
+    public <T> Optional<Field<T>> withoutJoins(Function<JOOQSymbolicReferenceResolver, Field<T>> fieldFunction) {
+        // When we add highlights on relations, this should be renamed to e.g. wrapJoinsForField, and
+        // again add a subquery for the joins required.
+        var resolver = newResolver();
+        var field = fieldFunction.apply(resolver);
+        this.merge(resolver);
+        return resolver.joins.isEmpty() ? Optional.of(field) : Optional.empty();
+    }
+
     private void merge(JOOQSymbolicReferenceResolver resolver) {
         this.usedVariables.addAll(resolver.usedVariables);
         this.aliasCount = Math.max(this.aliasCount, resolver.aliasCount);

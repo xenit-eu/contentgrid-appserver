@@ -46,6 +46,12 @@ public class FullTextSearchAttributeSearchFilter extends BaseAttributeSearchFilt
         return attribute instanceof SimpleAttribute simpleAttribute && simpleAttribute.getType() == Type.TEXT;
     }
 
+    @Override
+    public boolean supportsHighlighting(Attribute attribute) {
+        // Full Text Search supports highlighting if the attribute is supported.
+        return supports(attribute);
+    }
+
     public static FullTextSearchAttributeSearchFilterBuilder builder() {
         return new FullTextSearchAttributeSearchFilterBuilder()
                 .translations(new TranslatableImpl<>(ConfigurableSearchFilterTranslations::new));
