@@ -164,7 +164,7 @@ public class JOOQUtils {
      * Marks every match of the given values in the requested column with HIGHLIGHT_START/HIGHLIGHT_STOP.
      */
     public static Field<String> headline(@NonNull Field<?> column,
-                                         @NonNull List<Field<?>> values,
+                                         @NonNull List<Field<String>> values,
                                          @NonNull String language) {
         var query = values.stream()
                 // Normalized, just like in the FTS condition
@@ -173,6 +173,35 @@ public class JOOQUtils {
                 .orElseThrow(() -> new IllegalArgumentException("headline needs at least one search value"));
         return DSL.function(DSL.name("ts_headline"), SQLDataType.CLOB,
                 DSL.inline(language), column, query, DSL.inline(HEADLINE_OPTIONS));
+    }
+
+    /**
+     * Marks the whole value of the column with HIGHLIGHT_START/HIGHLIGHT_STOP.
+     */
+    public static Field<String> highlightAll(@NonNull Field<String> column) {
+        return DSL.concat(DSL.inline(String.valueOf(HIGHLIGHT_START)), column,
+                DSL.inline(String.valueOf(HIGHLIGHT_STOP)));
+    }
+
+    /**
+     * Marks the longest of the given prefixes that the column starts with, compared like the prefix search condition.
+     * Null when none of the prefixes match.
+     */
+    public static Field<String> prefixHighlight(@NonNull Field<String> column, @NonNull List<Field<String>> prefixes) {
+        var normalizedColumn = prefixSearchNormalize(column);
+        // Takes the length of the un-normalized prefix, assuming normalization keeps the length.
+        // It doesn't for e.g. "æ" -> "ae", which shifts the highlight by a character.
+        // This is something we'll just accept for now, but may want to fix eventually.
+        var lengths = prefixes.stream()
+                .<Field<Integer>>map(p -> DSL.when(normalizedColumn.startsWith(prefixSearchNormalize(p)), DSL.length(p)))
+                .toList();
+        // greatest() ignores nulls, so prefixes that don't match drop out
+        var length = DSL.greatest(lengths.getFirst(), lengths.subList(1, lengths.size()).toArray(Field<?>[]::new));
+        return DSL.concat(
+                DSL.inline(String.valueOf(HIGHLIGHT_START)),
+                DSL.left(column, length),
+                DSL.inline(String.valueOf(HIGHLIGHT_STOP)),
+                DSL.substring(column, length.plus(1)));
     }
 
     @Allow.PlainSQL

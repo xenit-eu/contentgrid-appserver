@@ -12,6 +12,8 @@ import com.contentgrid.appserver.application.model.Entity;
 import com.contentgrid.appserver.application.model.attributes.SimpleAttribute;
 import com.contentgrid.appserver.application.model.attributes.SimpleAttribute.Type;
 import com.contentgrid.appserver.application.model.attributes.flags.ReadOnlyFlag;
+import com.contentgrid.appserver.application.model.searchfilters.AttributeSearchFilter;
+import com.contentgrid.appserver.application.model.searchfilters.AttributeSearchFilter.Operation;
 import com.contentgrid.appserver.application.model.searchfilters.FullTextSearchAttributeSearchFilter;
 import com.contentgrid.appserver.application.model.values.ApplicationName;
 import com.contentgrid.appserver.application.model.values.AttributeName;
@@ -30,6 +32,8 @@ import java.util.Locale;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -41,8 +45,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
 /**
- * Uses its own application, because the shared test fixtures have no full-text search filter, and the full-text
- * search is the only search that produces highlights.
+ * Uses its own application, because the shared test fixtures have no full-text search filter.
  */
 @SpringBootTest(classes = {TestApplication.class, TestConfig.class})
 @AutoConfigureMockMvc
@@ -73,6 +76,16 @@ class EntityHighlightRestControllerTest {
                     .name(FilterName.of("title~fts"))
                     .attribute(DOCUMENT_TITLE)
                     .locale(Locale.ENGLISH)
+                    .build())
+            .searchFilter(AttributeSearchFilter.builder()
+                    .operation(Operation.EXACT)
+                    .name(FilterName.of("title"))
+                    .attribute(DOCUMENT_TITLE)
+                    .build())
+            .searchFilter(AttributeSearchFilter.builder()
+                    .operation(Operation.PREFIX)
+                    .name(FilterName.of("title~prefix"))
+                    .attribute(DOCUMENT_TITLE)
                     .build())
             .build();
 
@@ -145,5 +158,23 @@ class EntityHighlightRestControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$._embedded.item.length()", is(1)))
                 .andExpect(jsonPath("$._embedded.item[0]._embedded").doesNotExist());
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "title, The quick brown fox, 19",
+            "title~prefix, the qu, 6",
+    })
+    void searchWithIncludeHighlight_highlightsMatchedPart(String param, String value, int end) throws Exception {
+        mockMvc.perform(get("/documents").queryParam(param, value).queryParam("_include", "highlight")
+                        .accept(MediaTypes.HAL_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$._embedded.item.length()", is(1)))
+                .andExpect(jsonPath("$._embedded.item[0]._embedded['cg:highlight'].length()", is(1)))
+                .andExpect(jsonPath("$._embedded.item[0]._embedded['cg:highlight'][0].search_param", is(param)))
+                .andExpect(jsonPath("$._embedded.item[0]._embedded['cg:highlight'][0]._embedded['cg:match-context'][0].context", is("The quick brown fox")))
+                .andExpect(jsonPath("$._embedded.item[0]._embedded['cg:highlight'][0]._embedded['cg:match-context'][0].highlights.length()", is(1)))
+                .andExpect(jsonPath("$._embedded.item[0]._embedded['cg:highlight'][0]._embedded['cg:match-context'][0].highlights[0].start", is(0)))
+                .andExpect(jsonPath("$._embedded.item[0]._embedded['cg:highlight'][0]._embedded['cg:match-context'][0].highlights[0].end", is(end)));
     }
 }

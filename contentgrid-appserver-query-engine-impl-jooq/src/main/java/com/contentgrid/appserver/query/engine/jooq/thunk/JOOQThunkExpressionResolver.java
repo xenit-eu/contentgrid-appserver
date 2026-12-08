@@ -10,6 +10,7 @@ import com.contentgrid.appserver.query.engine.api.exception.InvalidThunkExpressi
 import com.contentgrid.appserver.query.engine.api.thunx.expression.SearchComparison;
 import com.contentgrid.appserver.query.engine.api.thunx.expression.SearchComparison.ContentGridPrefixSearch;
 import com.contentgrid.appserver.query.engine.jooq.JOOQUtils;
+import com.contentgrid.thunx.predicates.model.Comparison;
 import com.contentgrid.thunx.predicates.model.FunctionExpression;
 import com.contentgrid.thunx.predicates.model.FunctionExpression.Operator;
 import com.contentgrid.thunx.predicates.model.ListValue;
@@ -56,30 +57,35 @@ public class JOOQThunkExpressionResolver {
     }
 
     public Optional<Field<String>> resolveHighlight(ThunkExpression<Boolean> matchExpression, JOOQContext context) {
-        var searches = new ArrayList<SearchComparison.ContentGridFullTextSearch>();
-        collectFullTextSearches(matchExpression, searches);
-        if (searches.isEmpty()) {
-            return Optional.empty();
-        }
-        return context.withoutJoins(ctx -> {
-            // A filter targets one attribute, so the column and locale is the same for each value.
-            var first = searches.getFirst();
-            var column = first.getLeftTerm().accept(VISITOR, ctx);
-            var values = searches.stream()
-                    .<Field<?>>map(s -> s.getRightTerm().accept(VISITOR, ctx))
-                    .toList();
-            return JOOQUtils.headline(column, values, JOOQUtils.ftsLanguage(first.getLocale()));
+        // A filter produces terms of one kind on one attribute, so the first term decides how to highlight.
+        // Its column and locale are the same for every term.
+        var terms = disjuncts(matchExpression);
+        return context.withoutJoins(ctx -> switch (terms.getFirst()) {
+            case SearchComparison.ContentGridFullTextSearch fts -> JOOQUtils.headline(
+                    fts.getLeftTerm().accept(VISITOR, ctx),
+                    rightTerms(terms, ctx),
+                    JOOQUtils.ftsLanguage(fts.getLocale()));
+            case ContentGridPrefixSearch prefix -> JOOQUtils.prefixHighlight(
+                    (Field<String>) prefix.getLeftTerm().accept(VISITOR, ctx),
+                    rightTerms(terms, ctx));
+            // Exact matches compare the whole value
+            case FunctionExpression<?> f when f.getOperator() == Operator.EQUALS || f.getOperator() == Operator.IN ->
+                    JOOQUtils.highlightAll((Field<String>) f.getTerms().getFirst().accept(VISITOR, ctx));
+            default -> null;
         });
     }
 
-    private static void collectFullTextSearches(ThunkExpression<?> expr, List<SearchComparison.ContentGridFullTextSearch> out) {
-        // out parameter because this recurses
-        switch (expr) {
-            case SearchComparison.ContentGridFullTextSearch fts -> out.add(fts);
-            case FunctionExpression<?> f when f.getOperator() == Operator.OR ->
-                f.getTerms().forEach(t -> collectFullTextSearches(t, out));
-            default -> { }
+    private static List<ThunkExpression<?>> disjuncts(ThunkExpression<?> expression) {
+        if (expression instanceof FunctionExpression<?> f && f.getOperator() == Operator.OR) {
+            return f.getTerms().stream().flatMap(t -> disjuncts(t).stream()).toList();
         }
+        return List.of(expression);
+    }
+
+    private static List<Field<String>> rightTerms(List<ThunkExpression<?>> terms, JOOQContext context) {
+        return terms.stream()
+                .map(t -> (Field<String>) ((Comparison) t).getRightTerm().accept(VISITOR, context))
+                .toList();
     }
 
     @Slf4j

@@ -100,7 +100,7 @@ class JOOQSymbolicReferenceResolver {
         var resolver = newResolver();
         var field = fieldFunction.apply(resolver);
         this.merge(resolver);
-        return resolver.joins.isEmpty() ? Optional.of(field) : Optional.empty();
+        return resolver.joins.isEmpty() ? Optional.ofNullable(field) : Optional.empty();
     }
 
     private void merge(JOOQSymbolicReferenceResolver resolver) {

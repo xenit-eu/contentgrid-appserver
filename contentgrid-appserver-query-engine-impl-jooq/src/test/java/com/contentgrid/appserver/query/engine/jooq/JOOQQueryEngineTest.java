@@ -97,6 +97,7 @@ import com.contentgrid.thunx.predicates.model.Comparison;
 import com.contentgrid.thunx.predicates.model.LogicalOperation;
 import com.contentgrid.thunx.predicates.model.NumericFunction;
 import com.contentgrid.thunx.predicates.model.Scalar;
+import com.contentgrid.thunx.predicates.model.SetValue;
 import com.contentgrid.thunx.predicates.model.SymbolicReference;
 import com.contentgrid.thunx.predicates.model.ThunkExpression;
 import com.contentgrid.thunx.predicates.model.Variable;
@@ -979,15 +980,96 @@ class JOOQQueryEngineTest {
 
     @Test
     void findAllWithUnsupportedHighlightReturnsNoHighlights() {
-        var expression = SearchComparison.normalizedEqual(
+        var expression = Comparison.notEqual(
                 SymbolicReference.of(ENTITY_VAR, SymbolicReference.path("code")),
-                Scalar.of("code_1"));
-        var highlights = List.of(new HighlightData(FilterName.of("code"), expression));
+                Scalar.of("code_2"));
+        var highlights = List.of(new HighlightData(FilterName.of("code~not"), expression));
 
         var slice = queryEngine.findAll(APPLICATION, PRODUCT, expression, null, DEFAULT_PAGE_DATA, highlights);
 
-        assertThat(slice.getEntities()).extracting(EntityData::getId).containsExactly(PRODUCT1_ID);
+        assertThat(slice.getEntities()).extracting(EntityData::getId).containsExactlyInAnyOrder(PRODUCT1_ID, PRODUCT3_ID);
         assertThat(slice.getHighlights()).isEmpty();
+    }
+
+    private static final FilterName PRODUCT_CODE_FILTER = FilterName.of("code");
+    private static final FilterName PRODUCT_DESCRIPTION_PREFIX_FILTER = FilterName.of("description~prefix");
+
+    private static ThunkExpression<Boolean> productDescriptionPrefix(String value) {
+        return SearchComparison.contentGridPrefixSearchMatch(
+                SymbolicReference.of(ENTITY_VAR, SymbolicReference.path("description")),
+                Scalar.of(value));
+    }
+
+    private static HighlightResult wholeValueHighlight(FilterName filter, String value) {
+        return new HighlightResult(filter, false, List.of(
+                new MatchContext(value, 0, null, List.of(new Range(0, value.length())))));
+    }
+
+    @Test
+    void findAllExactMatchWithHighlights() {
+        var expression = Comparison.areEqual(
+                SymbolicReference.of(ENTITY_VAR, SymbolicReference.path("code")),
+                Scalar.of("code_1"));
+        var highlights = List.of(new HighlightData(PRODUCT_CODE_FILTER, expression));
+
+        var slice = queryEngine.findAll(APPLICATION, PRODUCT, expression, null, DEFAULT_PAGE_DATA, highlights);
+
+        assertThat(slice.getHighlights()).containsExactly(
+                Map.entry(PRODUCT1_ID, List.of(wholeValueHighlight(PRODUCT_CODE_FILTER, "code_1"))));
+    }
+
+    @Test
+    void findAllExactMatchMultipleValuesWithHighlights() {
+        var expression = Comparison.in(
+                SymbolicReference.of(ENTITY_VAR, SymbolicReference.path("code")),
+                new SetValue(Set.of(Scalar.of("code_1"), Scalar.of("code_2"))));
+        var highlights = List.of(new HighlightData(PRODUCT_CODE_FILTER, expression));
+
+        var slice = queryEngine.findAll(APPLICATION, PRODUCT, expression, null, DEFAULT_PAGE_DATA, highlights);
+
+        assertThat(slice.getHighlights()).containsOnly(
+                Map.entry(PRODUCT1_ID, List.of(wholeValueHighlight(PRODUCT_CODE_FILTER, "code_1"))),
+                Map.entry(PRODUCT2_ID, List.of(wholeValueHighlight(PRODUCT_CODE_FILTER, "code_2"))));
+    }
+
+    @Test
+    void findAllPrefixSearchWithHighlights() {
+        // The prefix is compared case- and accent-insensitively, so it matches "test"
+        var expression = productDescriptionPrefix("TÉST");
+        var highlights = List.of(new HighlightData(PRODUCT_DESCRIPTION_PREFIX_FILTER, expression));
+
+        var slice = queryEngine.findAll(APPLICATION, PRODUCT, expression, null, DEFAULT_PAGE_DATA, highlights);
+
+        assertThat(slice.getHighlights()).containsExactly(Map.entry(PRODUCT1_ID, List.of(
+                new HighlightResult(PRODUCT_DESCRIPTION_PREFIX_FILTER, false, List.of(
+                        new MatchContext("test description to be queried", 0, null, List.of(new Range(0, 4)))
+                ))
+        )));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            // Only the matching prefix is highlighted
+            "test, testing, 4",
+            "testing, test, 4",
+            // The longest matching prefix wins
+            "test, test d, 6",
+            "test d, test, 6",
+    })
+    void findAllPrefixSearchMultipleValuesWithHighlights(String first, String second, int end) {
+        var expression = LogicalOperation.disjunction(List.of(
+                productDescriptionPrefix(first),
+                productDescriptionPrefix(second)
+        ));
+        var highlights = List.of(new HighlightData(PRODUCT_DESCRIPTION_PREFIX_FILTER, expression));
+
+        var slice = queryEngine.findAll(APPLICATION, PRODUCT, expression, null, DEFAULT_PAGE_DATA, highlights);
+
+        assertThat(slice.getHighlights()).containsExactly(Map.entry(PRODUCT1_ID, List.of(
+                new HighlightResult(PRODUCT_DESCRIPTION_PREFIX_FILTER, false, List.of(
+                        new MatchContext("test description to be queried", 0, null, List.of(new Range(0, end)))
+                ))
+        )));
     }
 
     @Test
