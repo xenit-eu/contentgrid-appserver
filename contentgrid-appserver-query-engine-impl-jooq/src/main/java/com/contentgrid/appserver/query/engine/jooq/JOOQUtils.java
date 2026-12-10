@@ -140,11 +140,29 @@ public class JOOQUtils {
         return arrayType.nullable(false).defaultValue(DSL.inline(empty, arrayType));
     }
 
-    @Allow.PlainSQL
     public static Condition generateFTSCondition(@NonNull Field<?> left, @NonNull Field<String> right, @NonNull String language) {
-        var langParam = DSL.inline(language);
-        Field<Object> query = websearchToTsquery(language, right);
-        return DSL.condition("to_tsvector(?, ?) @@ ?", langParam, left, query);
+        return matchesTsquery(left, websearchToTsquery(language, right), language);
+    }
+
+    /**
+     * Matches when the column matches any of the values, compared like the FTS condition.
+     */
+    public static Condition fullTextMatchesAny(@NonNull Field<?> column, @NonNull List<Field<String>> values,
+            @NonNull String language) {
+        return matchesTsquery(prefixSearchNormalize(column), anyOfTsquery(values, language), language);
+    }
+
+    @Allow.PlainSQL
+    private static Condition matchesTsquery(Field<?> left, Field<Object> query, String language) {
+        return DSL.condition("to_tsvector(?, ?) @@ ?", DSL.inline(language), left, query);
+    }
+
+    private static Field<Object> anyOfTsquery(List<Field<String>> values, String language) {
+        return values.stream()
+                // Normalized, just like in the FTS condition
+                .map(v -> websearchToTsquery(language, prefixSearchNormalize(v)))
+                .reduce(JOOQUtils::tsqueryOr)
+                .orElseThrow(() -> new IllegalArgumentException("Needs at least one search value"));
     }
 
     public static Field<Object> websearchToTsquery(@NonNull String language, @NonNull Field<String> query) {
@@ -166,13 +184,8 @@ public class JOOQUtils {
     public static Field<String> headline(@NonNull Field<?> column,
                                          @NonNull List<Field<String>> values,
                                          @NonNull String language) {
-        var query = values.stream()
-                // Normalized, just like in the FTS condition
-                .map(v -> websearchToTsquery(language, prefixSearchNormalize(v)))
-                .reduce(JOOQUtils::tsqueryOr)
-                .orElseThrow(() -> new IllegalArgumentException("headline needs at least one search value"));
         return DSL.function(DSL.name("ts_headline"), SQLDataType.CLOB,
-                DSL.inline(language), column, query, DSL.inline(HEADLINE_OPTIONS));
+                DSL.inline(language), column, anyOfTsquery(values, language), DSL.inline(HEADLINE_OPTIONS));
     }
 
     /**

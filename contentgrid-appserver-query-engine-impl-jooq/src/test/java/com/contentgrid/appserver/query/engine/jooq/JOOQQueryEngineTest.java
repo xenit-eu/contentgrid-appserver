@@ -942,7 +942,7 @@ class JOOQQueryEngineTest {
         // "query" matches the stemmed variant "queried"
         assertThat(slice.getHighlights()).containsExactly(Map.entry(PRODUCT1_ID, List.of(
                 new HighlightResult(PRODUCT_DESCRIPTION_FTS.getName(), false, List.of(
-                        new MatchContext("test description to be queried", 0, null, List.of(new Range(23, 30)))
+                        new MatchContext("test description to be queried", 0, null, List.of(new Range(23, 30)), null)
                 ))
         )));
     }
@@ -961,7 +961,7 @@ class JOOQQueryEngineTest {
         assertThat(slice.getHighlights()).containsExactly(Map.entry(PRODUCT1_ID, List.of(
                 new HighlightResult(PRODUCT_DESCRIPTION_FTS.getName(), false, List.of(
                         new MatchContext("test description to be queried", 0, null,
-                                List.of(new Range(5, 16), new Range(23, 30)))
+                                List.of(new Range(5, 16), new Range(23, 30)), null)
                 ))
         )));
     }
@@ -1002,7 +1002,7 @@ class JOOQQueryEngineTest {
 
     private static HighlightResult wholeValueHighlight(FilterName filter, String value) {
         return new HighlightResult(filter, false, List.of(
-                new MatchContext(value, 0, null, List.of(new Range(0, value.length())))));
+                new MatchContext(value, 0, null, List.of(new Range(0, value.length())), null)));
     }
 
     @Test
@@ -1042,7 +1042,7 @@ class JOOQQueryEngineTest {
 
         assertThat(slice.getHighlights()).containsExactly(Map.entry(PRODUCT1_ID, List.of(
                 new HighlightResult(PRODUCT_DESCRIPTION_PREFIX_FILTER, false, List.of(
-                        new MatchContext("test description to be queried", 0, null, List.of(new Range(0, 4)))
+                        new MatchContext("test description to be queried", 0, null, List.of(new Range(0, 4)), null)
                 ))
         )));
     }
@@ -1067,24 +1067,129 @@ class JOOQQueryEngineTest {
 
         assertThat(slice.getHighlights()).containsExactly(Map.entry(PRODUCT1_ID, List.of(
                 new HighlightResult(PRODUCT_DESCRIPTION_PREFIX_FILTER, false, List.of(
-                        new MatchContext("test description to be queried", 0, null, List.of(new Range(0, end)))
+                        new MatchContext("test description to be queried", 0, null, List.of(new Range(0, end)), null)
+                ))
+        )));
+    }
+
+    private static final FilterName PRODUCTS_CODE_FILTER = FilterName.of("products.code");
+
+    private static SymbolicReference productsPath(String attribute) {
+        return productsPath("x", attribute);
+    }
+
+    private static SymbolicReference productsPath(String variable, String attribute) {
+        return SymbolicReference.of(ENTITY_VAR, SymbolicReference.path("products"), SymbolicReference.pathVar(variable),
+                SymbolicReference.path(attribute));
+    }
+
+    private static MatchContext relatedContext(String value, Range range, EntityName entity, EntityId id) {
+        return new MatchContext(value, 0, null, List.of(range), EntityIdentity.forEntity(entity, id));
+    }
+
+    @Test
+    void findAllExactMatchOverToManyRelationWithHighlights() {
+        var expression = Comparison.in(productsPath("code"),
+                new SetValue(Set.of(Scalar.of("code_1"), Scalar.of("code_2"))));
+        var highlights = List.of(new HighlightData(PRODUCTS_CODE_FILTER, expression));
+
+        var slice = queryEngine.findAll(APPLICATION, INVOICE, expression, null, DEFAULT_PAGE_DATA, highlights);
+
+        // Each matching product gets its own context, in id order
+        assertThat(slice.getHighlights()).containsExactly(Map.entry(INVOICE1_ID, List.of(
+                new HighlightResult(PRODUCTS_CODE_FILTER, false, List.of(
+                        relatedContext("code_1", new Range(0, 6), PRODUCT.getName(), PRODUCT1_ID),
+                        relatedContext("code_2", new Range(0, 6), PRODUCT.getName(), PRODUCT2_ID)
                 ))
         )));
     }
 
     @Test
-    void findAllWithHighlightAcrossRelationReturnsNoHighlights() {
-        var expression = SearchComparison.contentGridFullTextSearchMatch(
-                SymbolicReference.of(ENTITY_VAR, SymbolicReference.path("products"), SymbolicReference.pathVar("x"),
-                        SymbolicReference.path("description")),
-                Scalar.of("query"), Locale.ENGLISH);
-        var highlights = List.of(new HighlightData(FilterName.of("products.description~fts"), expression));
+    void findAllOverToManyRelationHighlightsOnlyMatchingRelatedEntities() {
+        // PRODUCT1 is linked to INVOICE1 too, but doesn't match
+        var expression = Comparison.areEqual(productsPath("code"), Scalar.of("code_2"));
+        var highlights = List.of(new HighlightData(PRODUCTS_CODE_FILTER, expression));
 
-        // Highlights over relation paths are not supported yet; they must not break the query
         var slice = queryEngine.findAll(APPLICATION, INVOICE, expression, null, DEFAULT_PAGE_DATA, highlights);
 
-        assertThat(slice.getEntities()).extracting(EntityData::getId).containsExactly(INVOICE1_ID);
-        assertThat(slice.getHighlights()).isEmpty();
+        assertThat(slice.getHighlights()).containsExactly(Map.entry(INVOICE1_ID, List.of(
+                new HighlightResult(PRODUCTS_CODE_FILTER, false, List.of(
+                        relatedContext("code_2", new Range(0, 6), PRODUCT.getName(), PRODUCT2_ID)
+                ))
+        )));
+    }
+
+    @Test
+    void findAllPrefixSearchMultipleValuesOverToManyRelationWithHighlights() {
+        var filter = FilterName.of("products.code~prefix");
+        // Each value matches a different product; like the search filters do, each value has its own variable
+        var expression = LogicalOperation.disjunction(List.of(
+                SearchComparison.contentGridPrefixSearchMatch(productsPath("x", "code"), Scalar.of("code_1")),
+                SearchComparison.contentGridPrefixSearchMatch(productsPath("y", "code"), Scalar.of("code_2"))
+        ));
+        var highlights = List.of(new HighlightData(filter, expression));
+
+        var slice = queryEngine.findAll(APPLICATION, INVOICE, expression, null, DEFAULT_PAGE_DATA, highlights);
+
+        assertThat(slice.getHighlights()).containsExactly(Map.entry(INVOICE1_ID, List.of(
+                new HighlightResult(filter, false, List.of(
+                        relatedContext("code_1", new Range(0, 6), PRODUCT.getName(), PRODUCT1_ID),
+                        relatedContext("code_2", new Range(0, 6), PRODUCT.getName(), PRODUCT2_ID)
+                ))
+        )));
+    }
+
+    @Test
+    void findAllFullTextSearchOverToManyRelationWithHighlights() {
+        var filter = FilterName.of("products.description~fts");
+        var expression = SearchComparison.contentGridFullTextSearchMatch(productsPath("description"),
+                Scalar.of("query"), Locale.ENGLISH);
+        var highlights = List.of(new HighlightData(filter, expression));
+
+        var slice = queryEngine.findAll(APPLICATION, INVOICE, expression, null, DEFAULT_PAGE_DATA, highlights);
+
+        assertThat(slice.getHighlights()).containsExactly(Map.entry(INVOICE1_ID, List.of(
+                new HighlightResult(filter, false, List.of(
+                        relatedContext("test description to be queried", new Range(23, 30), PRODUCT.getName(),
+                                PRODUCT1_ID)
+                ))
+        )));
+    }
+
+    @Test
+    void findAllExactMatchOverToOneRelationWithHighlights() {
+        var filter = FilterName.of("customer.name");
+        var expression = Comparison.areEqual(
+                SymbolicReference.of(ENTITY_VAR, SymbolicReference.path("customer"), SymbolicReference.path("name")),
+                Scalar.of("alice"));
+        var highlights = List.of(new HighlightData(filter, expression));
+
+        var slice = queryEngine.findAll(APPLICATION, INVOICE, expression, null, DEFAULT_PAGE_DATA, highlights);
+
+        assertThat(slice.getHighlights()).containsExactly(Map.entry(INVOICE1_ID, List.of(
+                new HighlightResult(filter, false, List.of(
+                        relatedContext("alice", new Range(0, 5), PERSON.getName(), ALICE_ID)
+                ))
+        )));
+    }
+
+    @Test
+    void findAllExactMatchOverMultipleRelationsWithHighlights() {
+        var filter = FilterName.of("customer.friends.name");
+        var expression = Comparison.areEqual(
+                SymbolicReference.of(ENTITY_VAR, SymbolicReference.path("customer"), SymbolicReference.path("friends"),
+                        SymbolicReference.pathVar("x"), SymbolicReference.path("name")),
+                Scalar.of("alice"));
+        var highlights = List.of(new HighlightData(filter, expression));
+
+        var slice = queryEngine.findAll(APPLICATION, INVOICE, expression, null, DEFAULT_PAGE_DATA, highlights);
+
+        // The context points to the entity at the end of the path; bob, the customer of these invoices, is friends with alice
+        var aliceHighlight = List.of(new HighlightResult(filter, false, List.of(
+                relatedContext("alice", new Range(0, 5), PERSON.getName(), ALICE_ID))));
+        assertThat(slice.getHighlights()).containsOnly(
+                Map.entry(INVOICE2_ID, aliceHighlight),
+                Map.entry(INVOICE3_ID, aliceHighlight));
     }
 
     static Stream<EntityCreateData> validCreateData() {

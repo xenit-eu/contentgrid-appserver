@@ -202,6 +202,8 @@ public class DatamodelApiImpl implements DatamodelApi, EntityLinkApi {
         var sort = pagination.getSort();
         var resolved = ThunkExpressionGenerator.resolve(application, entity, params);
         var filter = ThunkExpressionGenerator.conjunction(resolved);
+        // Highlights over a relation show values of related entities, but only the predicate of this entity is checked.
+        // This means data can leak from entities the user does not have access to.
         var highlighted = includes.contains(Include.HIGHLIGHT)
                 ? resolved.stream().filter(ResolvedSearchParameter::highlightable).toList()
                 : List.<ResolvedSearchParameter>of();

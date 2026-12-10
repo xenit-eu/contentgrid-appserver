@@ -6,6 +6,7 @@ import com.contentgrid.appserver.domain.HighlightProperty.AttributeProperty;
 import com.contentgrid.appserver.domain.HighlightProperty.ContentProperty;
 import com.contentgrid.appserver.domain.HighlightProperty.RelationProperty;
 import com.contentgrid.appserver.rest.hal.links.ContentGridLinkRelations;
+import com.contentgrid.appserver.rest.hal.links.factory.LinkFactoryProvider;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -61,12 +62,15 @@ public class HighlightRepresentationModel extends RepresentationModel<HighlightR
         };
     }
 
-    public static HighlightRepresentationModel from(EntityHighlight highlight) {
+    public static HighlightRepresentationModel from(EntityHighlight highlight,
+            LinkFactoryProvider linkFactoryProvider) {
         return new HighlightRepresentationModel(
                 highlight.searchParam().getValue(),
                 Property.from(highlight.property()),
                 highlight.truncated(),
-                highlight.contexts().stream().map(MatchContextRepresentationModel::from).toList()
+                highlight.contexts().stream()
+                        .map(c -> MatchContextRepresentationModel.from(c, linkFactoryProvider))
+                        .toList()
         );
     }
 

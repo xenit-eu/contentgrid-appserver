@@ -58,7 +58,7 @@ public class EntityDataRepresentationModelAssembler implements RepresentationMod
         var model = EntityDataRepresentationModel.from(entityData);
         if (context.includes() != null && context.includes().contains(Include.HIGHLIGHT)) {
             model.setHighlights(context.highlights.getOrDefault(id, List.of()).stream()
-                    .map(HighlightRepresentationModel::from)
+                    .map(h -> HighlightRepresentationModel.from(h, context.linkFactoryProvider()))
                     .toList()
             );
         }

@@ -2081,7 +2081,7 @@ class DatamodelApiImplTest {
         );
 
         private static final List<MatchContext> CONTEXTS = List.of(
-                new MatchContext("alice", 0, null, List.of(new Range(0, 2)))
+                new MatchContext("alice", 0, null, List.of(new Range(0, 2)), null)
         );
 
         @Captor

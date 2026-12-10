@@ -1,7 +1,9 @@
 package com.contentgrid.appserver.query.engine.jooq;
 
+import com.contentgrid.appserver.application.model.values.EntityName;
 import com.contentgrid.appserver.application.model.values.FilterName;
-import com.contentgrid.appserver.query.engine.api.data.HighlightData;
+import com.contentgrid.appserver.domain.values.EntityId;
+import com.contentgrid.appserver.domain.values.EntityIdentity;
 import com.contentgrid.appserver.query.engine.api.data.HighlightResult;
 import com.contentgrid.appserver.query.engine.api.data.MatchContext;
 import com.contentgrid.appserver.query.engine.api.data.Range;
@@ -9,14 +11,23 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import lombok.experimental.UtilityClass;
+import org.jooq.DSLContext;
+import org.jooq.JSONB;
+import org.jooq.Result;
+import org.jooq.SQLDialect;
+import org.jooq.impl.DSL;
 
 @UtilityClass
 public class EntityHighlightMapper {
 
     private static final String HIGHLIGHT_COLUMN_ALIAS_BASE = "_hl_";
+    private static final DSLContext JSON_READER = DSL.using(SQLDialect.POSTGRES);
 
     static final int MAX_CONTEXTS = 5;
+    // One more related row than can be shown, to know whether more matched
+    static final int MAX_RELATED_ROWS = MAX_CONTEXTS + 1;
     static final int CONTEXT_SIZE = 250;
     // Text kept in front of the first match of a context window
     static final int CONTEXT_LEAD = 50;
@@ -26,19 +37,48 @@ public class EntityHighlightMapper {
     }
 
     /**
-     * Returns a result for every requested highlight whose column in {@code data} marks at least one match.
-     * {@code highlights} must be the list the {@link #highlightAlias(int) highlight columns} were numbered from.
+     * A highlight column in the query result.
+     *
+     * @param relatedEntity the entity at the end of the relation path, or {@code null} when the column holds the
+     *         marked text of an attribute of the entity itself
      */
-    public List<HighlightResult> from(List<HighlightData> highlights, Map<String, Object> data) {
+    public record HighlightColumn(String alias, FilterName filter, EntityName relatedEntity) {}
+
+    /**
+     * Returns a result for every highlight column in {@code data} that marks at least one match.
+     */
+    public List<HighlightResult> from(List<HighlightColumn> columns, Map<String, Object> data) {
         var results = new ArrayList<HighlightResult>();
-        for (int i = 0; i < highlights.size(); i++) {
-            // null when the attribute value is null, or when the highlight was not supported by the query
-            if (data.get(highlightAlias(i)) instanceof String marked) {
-                var filter = highlights.get(i).filter();
-                parse(marked).ifPresent(text -> results.add(toResult(filter, text)));
+        for (var column : columns) {
+            var contexts = new ArrayList<MatchContext>();
+            boolean truncated = switch (data.get(column.alias())) {
+                case String marked -> parse(marked).map(text -> addWindows(contexts, text, null)).orElse(false);
+                // The page is selected with *, so jOOQ reads the multiset as the JSONB it is sent as, not as a Result
+                case JSONB rows -> addRelatedWindows(contexts, JSON_READER.fetchFromJSON(rows.data()),
+                        column.relatedEntity());
+                // The attribute value is null
+                case null, default -> false;
+            };
+            if (!contexts.isEmpty()) {
+                results.add(new HighlightResult(column.filter(), truncated, List.copyOf(contexts)));
             }
         }
         return results;
+    }
+
+    // rows are (id, marked text) of the matching related entities, in the order their windows are shown
+    private boolean addRelatedWindows(List<MatchContext> contexts, Result<?> rows, EntityName relatedEntity) {
+        for (var row : rows) {
+            if (contexts.size() == MAX_CONTEXTS) {
+                return true;
+            }
+            var item = EntityIdentity.forEntity(relatedEntity, EntityId.of(row.get(0, UUID.class)));
+            var marked = parse(row.get(1, String.class));
+            if (marked.isPresent() && addWindows(contexts, marked.get(), item)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private record MarkedText(String text, List<Range> matches) {}
@@ -71,16 +111,17 @@ public class EntityHighlightMapper {
         return Optional.of(new MarkedText(text.toString(), matches));
     }
 
-    private HighlightResult toResult(FilterName filter, MarkedText marked) {
+    // Adds windows until there are MAX_CONTEXTS, and returns whether matches were left out
+    private boolean addWindows(List<MatchContext> contexts, MarkedText marked, EntityIdentity contextItem) {
         var text = marked.text();
         var matches = marked.matches();
 
         if (text.length() <= CONTEXT_SIZE) {
             // When the text is short, the entire text can be the context window.
-            return new HighlightResult(filter, false, List.of(new MatchContext(text, 0, null, matches)));
+            contexts.add(new MatchContext(text, 0, null, matches, contextItem));
+            return false;
         }
 
-        var contexts = new ArrayList<MatchContext>();
         int next = 0;
         int previousEnd = 0;
         while (next < matches.size() && contexts.size() < MAX_CONTEXTS) {
@@ -101,13 +142,14 @@ public class EntityHighlightMapper {
                     .map(r -> new Range(r.start() - start, r.end() - start))
                     .toList();
             // context_end is omitted when the window runs to the end of the value
-            contexts.add(new MatchContext(text.substring(start, end), start, end == text.length() ? null : end, ranges));
+            contexts.add(new MatchContext(text.substring(start, end), start, end == text.length() ? null : end, ranges,
+                    contextItem));
 
             next = last + 1;
             previousEnd = end;
         }
 
-        return new HighlightResult(filter, next < matches.size(), List.copyOf(contexts));
+        return next < matches.size();
     }
 
     // Moves start forward to the start of a word, but not past limit

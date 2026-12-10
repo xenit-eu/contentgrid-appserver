@@ -2,6 +2,8 @@ package com.contentgrid.appserver.rest.entity.assembler;
 
 import com.contentgrid.appserver.query.engine.api.data.MatchContext;
 import com.contentgrid.appserver.query.engine.api.data.Range;
+import com.contentgrid.appserver.rest.hal.links.ContentGridLinkRelations;
+import com.contentgrid.appserver.rest.hal.links.factory.LinkFactoryProvider;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.List;
@@ -28,12 +30,18 @@ public class MatchContextRepresentationModel extends RepresentationModel<MatchCo
 
     private final List<Range> highlights;
 
-    public static MatchContextRepresentationModel from(MatchContext matchContext) {
-        return new MatchContextRepresentationModel(
+    public static MatchContextRepresentationModel from(MatchContext matchContext,
+            LinkFactoryProvider linkFactoryProvider) {
+        var model = new MatchContextRepresentationModel(
                 matchContext.context(),
                 matchContext.contextStart(),
                 matchContext.contextEnd(),
                 matchContext.highlights()
         );
+        if (matchContext.contextItem() != null) {
+            model.add(linkFactoryProvider.toItem(matchContext.contextItem())
+                    .withRel(ContentGridLinkRelations.CONTEXT_ITEM));
+        }
+        return model;
     }
 }

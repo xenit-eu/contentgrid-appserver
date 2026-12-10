@@ -12,6 +12,9 @@ import com.contentgrid.appserver.application.model.Entity;
 import com.contentgrid.appserver.application.model.attributes.SimpleAttribute;
 import com.contentgrid.appserver.application.model.attributes.SimpleAttribute.Type;
 import com.contentgrid.appserver.application.model.attributes.flags.ReadOnlyFlag;
+import com.contentgrid.appserver.application.model.propertypath.PropertyPath;
+import com.contentgrid.appserver.application.model.relations.OneToManyRelation;
+import com.contentgrid.appserver.application.model.relations.Relation.RelationEndPoint;
 import com.contentgrid.appserver.application.model.searchfilters.AttributeSearchFilter;
 import com.contentgrid.appserver.application.model.searchfilters.AttributeSearchFilter.Operation;
 import com.contentgrid.appserver.application.model.searchfilters.FullTextSearchAttributeSearchFilter;
@@ -22,6 +25,7 @@ import com.contentgrid.appserver.application.model.values.EntityName;
 import com.contentgrid.appserver.application.model.values.FilterName;
 import com.contentgrid.appserver.application.model.values.LinkName;
 import com.contentgrid.appserver.application.model.values.PathSegmentName;
+import com.contentgrid.appserver.application.model.values.RelationName;
 import com.contentgrid.appserver.application.model.values.TableName;
 import com.contentgrid.appserver.query.engine.api.TableCreator;
 import com.contentgrid.appserver.registry.SingleApplicationResolver;
@@ -43,6 +47,7 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.hateoas.MediaTypes;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Uses its own application, because the shared test fixtures have no full-text search filter.
@@ -89,9 +94,47 @@ class EntityHighlightRestControllerTest {
                     .build())
             .build();
 
+    private static final SimpleAttribute FOLDER_ID = SimpleAttribute.builder()
+            .name(AttributeName.of("id"))
+            .column(ColumnName.of("id"))
+            .type(Type.UUID)
+            .flag(ReadOnlyFlag.INSTANCE)
+            .build();
+
+    private static final Entity FOLDER = Entity.builder()
+            .name(EntityName.of("folder"))
+            .table(TableName.of("folder"))
+            .pathSegment(PathSegmentName.of("folders"))
+            .linkName(LinkName.of("folders"))
+            .primaryKey(FOLDER_ID)
+            .searchFilter(AttributeSearchFilter.builder()
+                    .operation(Operation.PREFIX)
+                    .name(FilterName.of("documents.title~prefix"))
+                    .attributePath(PropertyPath.toAttributeUnchecked(RelationName.of("documents"), DOCUMENT_TITLE.getName()))
+                    .build())
+            .build();
+
+    private static final OneToManyRelation FOLDER_DOCUMENTS = OneToManyRelation.builder()
+            .sourceEndPoint(RelationEndPoint.builder()
+                    .entity(FOLDER.getName())
+                    .name(RelationName.of("documents"))
+                    .pathSegment(PathSegmentName.of("documents"))
+                    .linkName(LinkName.of("documents"))
+                    .build())
+            .targetEndPoint(RelationEndPoint.builder()
+                    .entity(DOCUMENT.getName())
+                    .name(RelationName.of("folder"))
+                    .pathSegment(PathSegmentName.of("folder"))
+                    .linkName(LinkName.of("folder"))
+                    .build())
+            .sourceReference(ColumnName.of("folder"))
+            .build();
+
     private static final Application APPLICATION = Application.builder()
             .name(ApplicationName.of("highlight-app"))
             .entity(DOCUMENT)
+            .entity(FOLDER)
+            .relation(FOLDER_DOCUMENTS)
             .build();
 
     @TestConfiguration
@@ -110,10 +153,15 @@ class EntityHighlightRestControllerTest {
     @Autowired
     private TableCreator tableCreator;
 
+    @Autowired
+    private JsonMapper jsonMapper;
+
+    private String foxUrl;
+
     @BeforeEach
     void setup() throws Exception {
         tableCreator.createTables(APPLICATION);
-        createDocument("The quick brown fox");
+        foxUrl = createDocument("The quick brown fox");
         createDocument("Lazy dogs sleep all day");
     }
 
@@ -122,11 +170,14 @@ class EntityHighlightRestControllerTest {
         tableCreator.dropTables(APPLICATION);
     }
 
-    private void createDocument(String title) throws Exception {
-        mockMvc.perform(post("/documents")
+    private String createDocument(String title) throws Exception {
+        var response = mockMvc.perform(post("/documents")
                         .contentType(MediaType.APPLICATION_FORM_URLENCODED)
-                        .param("title", title))
-                .andExpect(status().isCreated());
+                        .param("title", title)
+                        .accept(MediaTypes.HAL_JSON))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        return jsonMapper.readTree(response).at("/_links/self/href").asText();
     }
 
     @Test
@@ -176,5 +227,29 @@ class EntityHighlightRestControllerTest {
                 .andExpect(jsonPath("$._embedded.item[0]._embedded['cg:highlight'][0]._embedded['cg:match-context'][0].highlights.length()", is(1)))
                 .andExpect(jsonPath("$._embedded.item[0]._embedded['cg:highlight'][0]._embedded['cg:match-context'][0].highlights[0].start", is(0)))
                 .andExpect(jsonPath("$._embedded.item[0]._embedded['cg:highlight'][0]._embedded['cg:match-context'][0].highlights[0].end", is(end)));
+    }
+
+    @Test
+    void searchOverRelationWithIncludeHighlight_linksToRelatedItem() throws Exception {
+        var folder = mockMvc.perform(post("/folders").contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                        .accept(MediaTypes.HAL_JSON))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        var folderUrl = jsonMapper.readTree(folder).at("/_links/self/href").asText();
+        mockMvc.perform(post(folderUrl + "/documents").contentType("text/uri-list").content(foxUrl))
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(get("/folders").queryParam("documents.title~prefix", "the")
+                        .queryParam("_include", "highlight")
+                        .accept(MediaTypes.HAL_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$._embedded.item.length()", is(1)))
+                .andExpect(jsonPath("$._embedded.item[0]._embedded['cg:highlight'][0].property.type", is("relation")))
+                .andExpect(jsonPath("$._embedded.item[0]._embedded['cg:highlight'][0].property.name", is("documents")))
+                .andExpect(jsonPath("$._embedded.item[0]._embedded['cg:highlight'][0].property.property.type", is("attribute")))
+                .andExpect(jsonPath("$._embedded.item[0]._embedded['cg:highlight'][0].property.property.name", is("title")))
+                .andExpect(jsonPath("$._embedded.item[0]._embedded['cg:highlight'][0]._embedded['cg:match-context'].length()", is(1)))
+                .andExpect(jsonPath("$._embedded.item[0]._embedded['cg:highlight'][0]._embedded['cg:match-context'][0].context", is("The quick brown fox")))
+                .andExpect(jsonPath("$._embedded.item[0]._embedded['cg:highlight'][0]._embedded['cg:match-context'][0]._links['cg:context-item'].href", is(foxUrl)));
     }
 }

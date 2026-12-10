@@ -142,11 +142,16 @@ public class JOOQQueryEngine implements QueryEngine {
         var highlightContext = new JOOQContext(application, entity);
         // Collect all fields with highlighting (and give them a unique alias)
         var highlightFields = new ArrayList<Field<?>>();
+        var highlightColumns = new ArrayList<EntityHighlightMapper.HighlightColumn>();
         for (int i = 0; i < highlights.size(); i++) {
-            HighlightData highlight = highlights.get(i);
+            var highlight = highlights.get(i);
             var highlightAlias = EntityHighlightMapper.highlightAlias(i);
-            RESOLVER.resolveHighlight(highlight.match(), highlightContext)
-                    .ifPresent(f -> highlightFields.add(f.as(highlightAlias)));
+            RESOLVER.resolveHighlight(highlight.match(), highlightContext, EntityHighlightMapper.MAX_RELATED_ROWS)
+                    .ifPresent(resolved -> {
+                        highlightFields.add(resolved.field().as(highlightAlias));
+                        highlightColumns.add(new EntityHighlightMapper.HighlightColumn(
+                                highlightAlias, highlight.filter(), resolved.relatedEntity()));
+                    });
         }
 
         List<Map<String, Object>> results;
@@ -164,7 +169,7 @@ public class JOOQQueryEngine implements QueryEngine {
                     .intoMaps();
         }
 
-        List<EntityAndHighlights> resultData = mapResults(entity, highlights, results);
+        List<EntityAndHighlights> resultData = mapResults(entity, highlightColumns, results);
 
         return SliceData.builder()
                 .entities(resultData.stream().map(EntityAndHighlights::entity).toList())
@@ -176,8 +181,8 @@ public class JOOQQueryEngine implements QueryEngine {
 
     private record EntityAndHighlights(EntityData entity, List<HighlightResult> highlights) {}
 
-    private static List<EntityAndHighlights> mapResults(Entity entity, List<HighlightData> highlights,
-            List<Map<String, Object>> results) {
+    private static List<EntityAndHighlights> mapResults(Entity entity,
+            List<EntityHighlightMapper.HighlightColumn> highlights, List<Map<String, Object>> results) {
         return results.stream().map(result -> {
            EntityData entityData = EntityDataMapper.from(entity, result);
            List<HighlightResult> highlightResults = EntityHighlightMapper.from(highlights, result);

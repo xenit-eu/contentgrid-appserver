@@ -40,7 +40,7 @@ import lombok.Getter;
 import lombok.NonNull;
 import org.jooq.Condition;
 import org.jooq.Field;
-import org.jooq.SelectJoinStep;
+import org.jooq.Table;
 import org.jooq.impl.DSL;
 
 class JOOQSymbolicReferenceResolver {
@@ -94,13 +94,43 @@ class JOOQSymbolicReferenceResolver {
         return resolver.collect(condition);
     }
 
-    public <T> Optional<Field<T>> withoutJoins(Function<JOOQSymbolicReferenceResolver, Field<T>> fieldFunction) {
-        // When we add highlights on relations, this should be renamed to e.g. wrapJoinsForField, and
-        // again add a subquery for the joins required.
+    /**
+     * The marked text of an attribute, and the condition for its value to match.
+     */
+    record Highlight(Field<String> marked, Condition match) {}
+
+    /**
+     * Resolves the highlight of the attribute at {@code path}.
+     * <p>
+     * When the path crosses relations, the field is a multiset of (id, marked text) rows of the related entities at
+     * the end of the path whose value matches, in id order and at most {@code limit} of them.
+     *
+     * @return empty when {@code highlightFunction} returns {@code null}
+     */
+    public Optional<ResolvedHighlight> wrapJoinsForHighlight(List<PathElement> path,
+            Function<JOOQSymbolicReferenceResolver, Highlight> highlightFunction, int limit) {
         var resolver = newResolver();
-        var field = fieldFunction.apply(resolver);
+        var highlight = highlightFunction.apply(resolver);
+        if (highlight == null) {
+            this.merge(resolver);
+            return Optional.empty();
+        }
+        var target = resolver.resolve(path);
         this.merge(resolver);
-        return resolver.joins.isEmpty() ? Optional.ofNullable(field) : Optional.empty();
+        if (resolver.joins.isEmpty()) {
+            return Optional.of(new ResolvedHighlight(highlight.marked(), null));
+        }
+
+        var id = JOOQUtils.resolvePrimaryKey(target.alias(), target.entity());
+        var joined = resolver.joinedTables();
+        var rows = DSL.select(id, highlight.marked())
+                .from(joined.table())
+                // Without the match, all related rows would be listed: exact and full-text highlights also mark
+                // values that don't match
+                .where(joined.correlation(), highlight.match())
+                .orderBy(id)
+                .limit(limit);
+        return Optional.of(new ResolvedHighlight(DSL.multiset(rows), target.entity().getName()));
     }
 
     private void merge(JOOQSymbolicReferenceResolver resolver) {
@@ -115,6 +145,13 @@ class JOOQSymbolicReferenceResolver {
     }
 
     public Field<?> resolvePath(List<PathElement> path) {
+        return resolve(path).field();
+    }
+
+    // The field at the end of the path, with the entity and alias of the table it is in
+    private record ResolvedPath(Field<?> field, Entity entity, TableName alias) {}
+
+    private ResolvedPath resolve(List<PathElement> path) {
         Entity currentEntity = rootEntity;
         HasAttributes currentContainer = rootEntity;
         TableName currentAlias = rootAlias;
@@ -137,14 +174,14 @@ class JOOQSymbolicReferenceResolver {
                         // Not yet at end of path, but no nested attributes possible on a SimpleAttribute
                         throw new InvalidThunkExpressionException("Path goes over non-existing attribute");
                     }
-                    return simpleAttributeNode.getField();
+                    return new ResolvedPath(simpleAttributeNode.getField(), currentEntity, currentAlias);
                 }
                 case MultivalueAttributeNode multivalueAttributeNode -> {
                     if (index + 1 < path.size()) {
                         // Not yet at end of path, but no nested attributes possible on a MultivalueAttribute
                         throw new InvalidThunkExpressionException("Path goes over non-existing attribute");
                     }
-                    return multivalueAttributeNode.getField();
+                    return new ResolvedPath(multivalueAttributeNode.getField(), currentEntity, currentAlias);
                 }
                 case CompositeAttributeNode compositeAttributeNode -> {
                     currentContainer = compositeAttributeNode.getAttribute();
@@ -275,29 +312,30 @@ class JOOQSymbolicReferenceResolver {
         }
     }
 
-    private Condition collect(Condition condition) {
-        SelectJoinStep<?> selectBuilder = null;
-        Condition where = null;
-        for (var join : joins) {
-            if (selectBuilder == null) {
-                selectBuilder = DSL.selectOne().from(JOOQUtils.resolveTable(join.getTargetTable(), join.getTargetAlias()));
-                where = join.getCondition();
-            } else {
-                selectBuilder = selectBuilder.join(JOOQUtils.resolveTable(join.getTargetTable(), join.getTargetAlias()))
-                        .on(join.getCondition());
-            }
-        }
+    // The joined tables, and the condition that correlates the first of them with the root entity
+    private record JoinedTables(Table<?> table, Condition correlation) {}
 
-        if (selectBuilder == null || where == null) {
+    // Only call when there are joins
+    private JoinedTables joinedTables() {
+        var first = joins.getFirst();
+        Table<?> table = JOOQUtils.resolveTable(first.getTargetTable(), first.getTargetAlias());
+        for (var join : joins.subList(1, joins.size())) {
+            table = table.join(JOOQUtils.resolveTable(join.getTargetTable(), join.getTargetAlias()))
+                    .on(join.getCondition());
+        }
+        return new JoinedTables(table, first.getCondition());
+    }
+
+    private Condition collect(Condition condition) {
+        if (joins.isEmpty()) {
             return condition;
         }
 
         // Conditions on the root entity do not depend on the joined rows, so they are lifted out of the exists()
-        var joinCondition = where;
-        var select = selectBuilder;
+        var joined = joinedTables();
         var rewriter = new ConditionRewriter(joins.stream().map(Join::getTargetAlias).toList());
         return rewriter.rewrite(condition,
-                scoped -> DSL.exists(select.where(DSL.and(joinCondition, scoped))));
+                scoped -> DSL.exists(DSL.selectOne().from(joined.table()).where(joined.correlation(), scoped)));
     }
 
     private static String getPathElementName(@NonNull PathElement elem) throws InvalidThunkExpressionException {
