@@ -10,7 +10,7 @@ dependencies {
 
     api 'org.springframework.boot:spring-boot-starter'
 
-    api 'org.springframework.boot:spring-boot-starter-amqp'
+    api 'org.springframework.boot:spring-boot-starter-rabbitmq'
     implementation project(':contentgrid-appserver-rest')
     implementation 'tools.jackson.core:jackson-databind'
 
