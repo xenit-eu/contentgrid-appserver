@@ -378,6 +378,12 @@ public class Application {
 
     private void validateEntitySearchFilters(Entity entity) {
         entity.getSearchFilters().forEach(searchFilter -> {
+
+            if (searchFilter.getOwnerPath() != null) {
+                // Implicitly validates that the path is valid
+                propertyPathResolver.resolve(entity.getName(), searchFilter.getOwnerPath());
+            }
+
             if (searchFilter instanceof BaseAttributeSearchFilter attributeSearchFilter) {
                     var resolvedAttribute = propertyPathResolver
                             .resolveAttribute(entity.getName(), attributeSearchFilter.getAttributePath())

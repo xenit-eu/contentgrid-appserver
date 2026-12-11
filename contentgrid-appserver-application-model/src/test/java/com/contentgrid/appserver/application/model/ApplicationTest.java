@@ -1,6 +1,7 @@
 package com.contentgrid.appserver.application.model;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -658,6 +659,69 @@ class ApplicationTest {
                     .entity(entity)
                     .build();
         });
+    }
+
+    public static Stream<Arguments> application_searchFilter_ownerPath() {
+        return Stream.of(
+                Arguments.argumentSet("to nothing", null, null),
+                Arguments.argumentSet("to an attribute", PropertyPath.of(AttributeName.of("test")), null),
+                Arguments.argumentSet("to a relation", PropertyPath.of(RelationName.of("invoice")), null),
+                Arguments.argumentSet("cross-relation to an other entity", PropertyPath.of(RelationName.of("invoice"), AttributeName.of("invoiceNumber")), null),
+                Arguments.argumentSet("to non-existing attribute", PropertyPath.of(AttributeName.of("non_existing")), AttributeNotFoundException.class),
+                Arguments.argumentSet("to non-existing relation", PropertyPath.of(RelationName.of("non_existing")), RelationNotFoundException.class)
+        );
+    }
+
+    @ParameterizedTest
+    @MethodSource
+    void application_searchFilter_ownerPath(PropertyPath ownerPath, Class<Throwable> exception) {
+        var entity = Entity.builder()
+                .name(EntityName.of("test"))
+                .table(TableName.of("test"))
+                .pathSegment(PathSegmentName.of("test"))
+                .linkName(LinkName.of("test"))
+                .attribute(SimpleAttribute.builder()
+                        .name(AttributeName.of("test"))
+                        .column(ColumnName.of("test"))
+                        .type(Type.TEXT)
+                        .build()
+                )
+                .searchFilter(AttributeSearchFilter.builder()
+                        .operation(Operation.EXACT)
+                        .name(FilterName.of("test~eq"))
+                        .attributePath(PropertyPath.toAttribute(AttributeName.of("test")))
+                        .ownerPath(ownerPath)
+                        .build())
+                .build();
+
+        var relation = SourceOneToOneRelation.builder()
+                .sourceEndPoint(RelationEndPoint.builder()
+                        .name(RelationName.of("invoice"))
+                        .pathSegment(PathSegmentName.of("invoice"))
+                        .linkName(LinkName.of("invoice"))
+                        .entity(entity.getName())
+                        .build())
+                .targetEndPoint(RelationEndPoint.builder()
+                        .name(RelationName.of("test"))
+                        .pathSegment(PathSegmentName.of("test"))
+                        .linkName(LinkName.of("test"))
+                        .entity(INVOICE.getName())
+                        .build())
+                .targetReference(ColumnName.of("invoice"))
+                .build();
+
+        var appBuilder = Application.builder()
+                        .name(ApplicationName.of("test-app"))
+                        .entity(INVOICE)
+                        .entity(entity)
+                        .relation(relation);
+
+        var assertion = assertThatCode(appBuilder::build);
+        if (exception == null) {
+            assertion.doesNotThrowAnyException();
+        } else {
+            assertion.isInstanceOf(exception);
+        }
     }
 
     private static Entity entityWithOwnedLink(String owner, String template) {
