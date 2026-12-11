@@ -1,6 +1,5 @@
 package com.contentgrid.appserver.rest.profile.assembler.hal;
 
-import com.contentgrid.appserver.application.model.searchfilters.BaseAttributeSearchFilter;
 import com.contentgrid.appserver.application.model.searchfilters.SearchFilter;
 import com.contentgrid.appserver.application.model.searchfilters.flags.HiddenSearchFilterFlag;
 import com.contentgrid.appserver.rest.profile.assembler.hal.ProfileSearchParamRepresentationModel.ProfileSearchParamType;
@@ -17,15 +16,11 @@ public class ProfileSearchParamRepresentationModelAssembler extends FilteredRepr
             return null;
         }
 
-        if(!(filter instanceof BaseAttributeSearchFilter baseAttributeSearchFilter)) {
+        if (!Objects.equals(filter.getOwnerPath(), context.propertyPath())) {
             return null;
         }
 
-        if (!Objects.equals(baseAttributeSearchFilter.getAttributePath(), context.propertyPath())) {
-            return null;
-        }
-
-        var type = ProfileSearchParamType.from(baseAttributeSearchFilter);
+        var type = ProfileSearchParamType.from(filter);
 
         if (type == null) {
             return null;
