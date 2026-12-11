@@ -7,7 +7,6 @@ import com.contentgrid.appserver.application.model.i18n.ConfigurableTranslatable
 import com.contentgrid.appserver.application.model.i18n.TranslatableImpl;
 import com.contentgrid.appserver.application.model.i18n.TranslationBuilderSupport;
 import com.contentgrid.appserver.application.model.propertypath.SimpleAttributePath;
-import com.contentgrid.appserver.application.model.searchfilters.AttributeSearchFilter.AttributeSearchFilterBuilder;
 import com.contentgrid.appserver.application.model.searchfilters.flags.SearchFilterFlag;
 import com.contentgrid.appserver.application.model.values.FilterName;
 import com.contentgrid.appserver.application.model.propertypath.PropertyPath;
