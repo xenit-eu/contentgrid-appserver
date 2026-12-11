@@ -35,6 +35,15 @@ public abstract class BaseAttributeSearchFilter implements SearchFilter {
     @NonNull
     private final PropertyPath.ResolvesToAttribute attributePath;
 
+    /**
+     * The path to the property where this search filter is reported on.
+     * <p>
+     * The virtual owner of a search filter is only used for model introspection.
+     * <p>
+     * A {@code null} virtual owner means that the search filter is owned by the entity itself
+     */
+    private final PropertyPath ownerPath;
+
     @NonNull
     @Delegate
     @Getter(value = AccessLevel.NONE)
@@ -50,6 +59,7 @@ public abstract class BaseAttributeSearchFilter implements SearchFilter {
             @NonNull FilterName name,
             @NonNull ConfigurableTranslatable<SearchFilterTranslations, ConfigurableSearchFilterTranslations> translations,
             @NonNull PropertyPath.ResolvesToAttribute attributePath,
+            PropertyPath ownerPath,
             @NonNull @Singular Set<SearchFilterFlag> flags) {
         this.name = name;
         this.translations = translations.withTranslationsBy(Locale.ROOT, t -> {
@@ -59,6 +69,7 @@ public abstract class BaseAttributeSearchFilter implements SearchFilter {
             return t;
         });
         this.attributePath = attributePath;
+        this.ownerPath = ownerPath;
         this.flags = Set.copyOf(flags);
 
         flags.forEach(flag -> flag.checkSupported(this));

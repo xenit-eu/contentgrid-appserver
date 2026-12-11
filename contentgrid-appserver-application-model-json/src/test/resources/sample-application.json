@@ -113,6 +113,7 @@
           "name": "projects.description",
           "title": "Project description",
           "attributePath": [{"name": "projects", "type": "rel"}, {"name": "description", "type": "attr"}],
+          "virtualOwnerPath": [{"name":  "projects", "type": "rel"}],
           "type": "exact"
         }
       ]

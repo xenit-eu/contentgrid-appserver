@@ -31,7 +31,10 @@ import com.contentgrid.appserver.rest.metadata.RootRestController;
 import com.contentgrid.appserver.rest.problem.ContentgridProblemDetailConfiguration;
 import com.contentgrid.appserver.rest.profile.ProfileRestController;
 import com.contentgrid.appserver.rest.profile.assembler.BlueprintLinkRelationsConfiguration;
+import com.contentgrid.appserver.rest.profile.assembler.hal.ProfileAttributeRepresentationModelAssembler;
 import com.contentgrid.appserver.rest.profile.assembler.hal.ProfileEntityRepresentationModelAssembler;
+import com.contentgrid.appserver.rest.profile.assembler.hal.ProfileRelationRepresentationModelAssembler;
+import com.contentgrid.appserver.rest.profile.assembler.hal.ProfileSearchParamRepresentationModelAssembler;
 import com.contentgrid.hateoas.spring.pagination.PaginationHandlerMethodArgumentResolver;
 import com.contentgrid.hateoas.spring.pagination.SlicedResourcesAssembler;
 import java.text.ParseException;
@@ -68,6 +71,9 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
         EntityRestController.class,
         LinkRestController.class,
         ProfileEntityRepresentationModelAssembler.class,
+        ProfileAttributeRepresentationModelAssembler.class,
+        ProfileRelationRepresentationModelAssembler.class,
+        ProfileSearchParamRepresentationModelAssembler.class,
         ProfileRestController.class,
         RequestInputDataJacksonModule.class,
         RootRestController.class,

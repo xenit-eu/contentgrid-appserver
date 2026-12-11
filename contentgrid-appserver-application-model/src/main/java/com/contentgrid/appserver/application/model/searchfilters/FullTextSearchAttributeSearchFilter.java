@@ -34,9 +34,10 @@ public class FullTextSearchAttributeSearchFilter extends BaseAttributeSearchFilt
     FullTextSearchAttributeSearchFilter(@NonNull FilterName name,
                                         @NonNull ConfigurableTranslatable<SearchFilterTranslations, ConfigurableSearchFilterTranslations> translations,
                                         @NonNull PropertyPath.ResolvesToAttribute attributePath,
+                                        PropertyPath ownerPath,
                                         @NonNull @Singular Set<SearchFilterFlag> flags,
                                         @NonNull Locale locale) {
-        super(name, translations, attributePath, flags);
+        super(name, translations, attributePath, ownerPath, flags);
 
         this.locale = locale;
     }
@@ -52,8 +53,25 @@ public class FullTextSearchAttributeSearchFilter extends BaseAttributeSearchFilt
     }
 
     public static class FullTextSearchAttributeSearchFilterBuilder extends TranslationBuilderSupport<SearchFilterTranslations, ConfigurableSearchFilterTranslations, FullTextSearchAttributeSearchFilter.FullTextSearchAttributeSearchFilterBuilder> {
+        private boolean ownerPathSet = false;
+
         {
             getTranslations = () -> translations;
+        }
+
+        public FullTextSearchAttributeSearchFilterBuilder ownerPath(PropertyPath ownerPath) {
+            this.ownerPathSet = true;
+            this.ownerPath = ownerPath;
+            return this;
+        }
+
+        public FullTextSearchAttributeSearchFilterBuilder attributePath(@NonNull PropertyPath.ResolvesToAttribute attributePath) {
+            this.attributePath = attributePath;
+
+            if (!this.ownerPathSet) {
+                ownerPath = attributePath;
+            }
+            return this;
         }
 
         public FullTextSearchAttributeSearchFilterBuilder attribute(@NonNull SimpleAttribute attribute) {

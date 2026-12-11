@@ -419,11 +419,16 @@ public class DefaultApplicationSchemaConverter implements ApplicationSchemaConve
             SearchFilter jsonFilter
     ) throws InvalidJsonException {
         var type = jsonFilter.getType();
-        var propertyPath = fromJsonPropertyPath(jsonFilter.getAttributePath(), PropertyPath.ResolvesToAttribute.class);
+        var attributePath = fromJsonPropertyPath(jsonFilter.getAttributePath(), PropertyPath.ResolvesToAttribute.class);
+        var ownerPath = switch (jsonFilter.getVirtualOwnerPath()) {
+            case null -> attributePath; // Virtual owner is absent or null -> default to the attribute path
+            case List<?> l when l.isEmpty() -> null; // Virtual owner is `[]` -> refers to the entity
+            default -> fromJsonPropertyPath(jsonFilter.getVirtualOwnerPath(), PropertyPath.class);
+        };
         var filterName = FilterName.of(jsonFilter.getName());
 
-        return type.equals(FTS_TYPE) ? fromJsonFullTextSearchFilter(jsonFilter, propertyPath, filterName)
-                : fromJsonAttributeSearchFilter(jsonFilter, type, propertyPath, filterName);
+        return type.equals(FTS_TYPE) ? fromJsonFullTextSearchFilter(jsonFilter, attributePath, ownerPath, filterName)
+                : fromJsonAttributeSearchFilter(jsonFilter, type, attributePath, ownerPath, filterName);
     }
 
     private <T extends PropertyPath> T fromJsonPropertyPath(List<PropertyPathElement> propertyPath, Class<T> targetType) throws InvalidJsonException {
@@ -436,19 +441,20 @@ public class DefaultApplicationSchemaConverter implements ApplicationSchemaConve
     }
 
     private FullTextSearchAttributeSearchFilter fromJsonFullTextSearchFilter(
-            SearchFilter jsonFilter, ResolvesToAttribute propertyPath, FilterName filterName) throws InvalidJsonException {
+            SearchFilter jsonFilter, ResolvesToAttribute propertyPath, PropertyPath ownerPath, FilterName filterName) throws InvalidJsonException {
         Locale locale = Objects.requireNonNull(jsonFilter.getLocale(), "Full-text search filters require a locale to be set.");
 
         return SEARCH_FILTER_TRANSLATIONS.mapInto(jsonFilter, FullTextSearchAttributeSearchFilter.builder())
                 .name(filterName)
                 .attributePath(propertyPath)
+                .ownerPath(ownerPath)
                 .flags(fromJsonSearchFilterFlags(jsonFilter.getFlags()))
                 .locale(locale)
                 .build();
     }
 
     private com.contentgrid.appserver.application.model.searchfilters.SearchFilter fromJsonAttributeSearchFilter(
-            SearchFilter jsonFilter, String type, PropertyPath.ResolvesToAttribute propertyPath, FilterName filterName) throws InvalidJsonException {
+            SearchFilter jsonFilter, String type, ResolvesToAttribute propertyPath, PropertyPath ownerPath, FilterName filterName) throws InvalidJsonException {
         var operation = switch (type) {
             case "prefix" -> Operation.PREFIX;
             case "exact" -> Operation.EXACT;
@@ -462,6 +468,7 @@ public class DefaultApplicationSchemaConverter implements ApplicationSchemaConve
         return SEARCH_FILTER_TRANSLATIONS.mapInto(jsonFilter, AttributeSearchFilter.builder())
                 .operation(operation)
                 .name(filterName)
+                .ownerPath(ownerPath)
                 .attributePath(propertyPath)
                 .flags(fromJsonSearchFilterFlags(jsonFilter.getFlags()))
                 .build();
@@ -769,11 +776,23 @@ public class DefaultApplicationSchemaConverter implements ApplicationSchemaConve
             com.contentgrid.appserver.application.model.searchfilters.SearchFilter filter) {
         var jsonFilter = new SearchFilter();
         jsonFilter.setName(filter.getName().getValue());
+        if (filter.getOwnerPath() != null) {
+            jsonFilter.setVirtualOwnerPath(toJsonPropertyPath(filter.getOwnerPath()));
+        } else {
+            // A null ownerPath in the model means that the entity is the owner.
+            // In JSON, this is represented by an empty list
+            jsonFilter.setVirtualOwnerPath(List.of());
+        }
         jsonFilter.setTitle(toJsonTranslations(filter, SearchFilterTranslations::getName).omitIfEqualTo(jsonFilter.getName()));
         jsonFilter.setDescription(toJsonTranslations(filter, SearchFilterTranslations::getDescription));
         jsonFilter.setFlags(toJsonSearchFilterFlags(filter.getFlags()));
         if (filter instanceof BaseAttributeSearchFilter baseAttributeSearchFilter) {
             jsonFilter.setAttributePath(toJsonPropertyPath(baseAttributeSearchFilter.getAttributePath()));
+
+            if (Objects.equals(jsonFilter.getAttributePath(), jsonFilter.getVirtualOwnerPath())) {
+                // When the virtual owner is identical to the attribute path; it can be omitted as that is the default
+                jsonFilter.setVirtualOwnerPath(null);
+            }
 
             String type;
             switch (filter) {
