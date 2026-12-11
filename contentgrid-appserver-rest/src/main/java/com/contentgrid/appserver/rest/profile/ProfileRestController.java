@@ -5,6 +5,7 @@ import com.contentgrid.appserver.application.model.i18n.UserLocales;
 import com.contentgrid.appserver.application.model.values.PathSegmentName;
 import com.contentgrid.appserver.rest.profile.assembler.ProfileRootRepresentationModel;
 import com.contentgrid.appserver.rest.profile.assembler.ProfileRootRepresentationModelAssembler;
+import com.contentgrid.appserver.rest.profile.assembler.hal.AppContext;
 import com.contentgrid.appserver.rest.profile.assembler.hal.ProfileEntityRepresentationModel;
 import com.contentgrid.appserver.rest.profile.assembler.hal.ProfileEntityRepresentationModelAssembler;
 import com.contentgrid.appserver.rest.profile.assembler.json.JsonSchema;
@@ -44,7 +45,7 @@ public class ProfileRestController {
     ) {
         var entity = application.getEntityByPathSegment(entityName)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
-        return profileEntityAssembler.withContext(new ProfileEntityRepresentationModelAssembler.Context(application, userLocales, linkFactoryProvider)).toModel(entity);
+        return profileEntityAssembler.withContext(new AppContext(application, userLocales, linkFactoryProvider)).toModel(entity);
     }
 
     @SpecializedOnEntity(entityPathVariable = "entityName")
