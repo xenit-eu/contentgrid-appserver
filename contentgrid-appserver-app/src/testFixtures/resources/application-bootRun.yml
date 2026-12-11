@@ -22,7 +22,7 @@ spring:
   datasource:
     url: jdbc:tc:postgresql:15:///
   autoconfigure:
-    exclude: org.springframework.boot.autoconfigure.amqp.RabbitAutoConfiguration
+    exclude: org.springframework.boot.rabbitmq.autoconfigure.RabbitAutoConfiguration
   docker:
     compose:
       enabled: false
