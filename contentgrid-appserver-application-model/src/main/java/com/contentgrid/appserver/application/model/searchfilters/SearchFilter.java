@@ -1,6 +1,7 @@
 package com.contentgrid.appserver.application.model.searchfilters;
 
 import com.contentgrid.appserver.application.model.i18n.Translatable;
+import com.contentgrid.appserver.application.model.propertypath.PropertyPath;
 import com.contentgrid.appserver.application.model.searchfilters.SearchFilter.SearchFilterTranslations;
 import com.contentgrid.appserver.application.model.searchfilters.flags.SearchFilterFlag;
 import com.contentgrid.appserver.application.model.values.FilterName;
@@ -38,6 +39,15 @@ public interface SearchFilter extends Translatable<SearchFilterTranslations> {
      * @return the name of the search filter
      */
     FilterName getName();
+
+    /**
+     * The path to the property that owns the search filter, for model introspection purposes.
+     * <p>
+     * A {@code null} owner means that the search filter is owned by the entity it is placed on itself
+     * <p>
+     * Note that the owner is a purely metadata concept and is not the same as the property that the actual search is performed against
+     */
+    PropertyPath getOwnerPath();
 
     Set<SearchFilterFlag> getFlags();
 
