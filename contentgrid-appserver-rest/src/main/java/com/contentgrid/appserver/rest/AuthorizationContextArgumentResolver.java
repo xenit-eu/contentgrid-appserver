@@ -3,10 +3,15 @@ package com.contentgrid.appserver.rest;
 import com.contentgrid.appserver.domain.authorization.AuthorizationContext;
 import com.contentgrid.appserver.domain.values.User;
 import com.contentgrid.appserver.security.authority.AuthenticationDetails;
+import com.contentgrid.appserver.security.opa.authorization.BatchTemplatePermissions;
+import com.contentgrid.thunx.predicates.model.Scalar;
+import com.contentgrid.thunx.predicates.model.ThunkExpression;
 import com.contentgrid.thunx.spring.security.AbacContextSupplier;
+import jakarta.servlet.http.HttpServletRequest;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.MethodParameter;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContext;
@@ -21,10 +26,18 @@ import org.springframework.web.context.request.NativeWebRequest;
 import org.springframework.web.method.support.HandlerMethodArgumentResolver;
 import org.springframework.web.method.support.ModelAndViewContainer;
 
-@RequiredArgsConstructor
 @Component
 public class AuthorizationContextArgumentResolver implements HandlerMethodArgumentResolver {
+
     private final AbacContextSupplier abacContextSupplier;
+    private final boolean restrictTemplates;
+
+    public AuthorizationContextArgumentResolver(
+            AbacContextSupplier abacContextSupplier,
+            @Value("${contentgrid.thunx.abac.source:}") String abacSource) {
+        this.abacContextSupplier = abacContextSupplier;
+        this.restrictTemplates = "opa".equals(abacSource);
+    }
 
     @Override
     public boolean supportsParameter(MethodParameter parameter) {
@@ -37,10 +50,25 @@ public class AuthorizationContextArgumentResolver implements HandlerMethodArgume
         var context = abacContextSupplier.getAbacContext();
         var user = getCurrentUser().orElse(null);
 
+        if (restrictTemplates) {
+            // An OPA sidecar is the only mode that verifies template permissions, so missing batch data means
+            // no permitted template at all; it must not fall back to unrestricted forms.
+            return new AuthorizationContext(context != null ? context : Scalar.of(true), user, true,
+                    getVerifiedTemplatePredicates(webRequest));
+        }
+
         if(context == null) {
             return AuthorizationContext.allowAll(user);
         }
         return new AuthorizationContext(context, user);
+    }
+
+    private static Map<String, ThunkExpression<Boolean>> getVerifiedTemplatePredicates(NativeWebRequest webRequest) {
+        HttpServletRequest request = webRequest.getNativeRequest(HttpServletRequest.class);
+        if (request == null) {
+            return Map.of();
+        }
+        return BatchTemplatePermissions.publishedOn(request).orElse(Map.of());
     }
 
     private static Optional<User> getCurrentUser() {

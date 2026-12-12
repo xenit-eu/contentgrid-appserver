@@ -20,9 +20,16 @@ public record RequestModel(String method, List<String> path, Map<String, List<St
 
         return new RequestModel(
                 request.getMethod(),
-                uriToPathList(URI.create(request.getRequestURI())),
+                pathOf(request),
                 headers
         );
+    }
+
+    /**
+     * @return the normalized path segments of the request, without a leading slash and without an empty segment
+     */
+    public static List<String> pathOf(HttpServletRequest request) {
+        return uriToPathList(URI.create(request.getRequestURI()));
     }
 
     private static List<String> uriToPathList(URI uri) {
