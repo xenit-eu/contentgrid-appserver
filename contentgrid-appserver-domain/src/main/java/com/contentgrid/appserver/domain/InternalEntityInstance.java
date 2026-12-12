@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.SequencedMap;
+import java.util.Set;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.Value;
@@ -25,6 +26,22 @@ class InternalEntityInstance implements EntityInstance {
     Collection<EntityLinkData> links;
     @Getter(value = AccessLevel.PACKAGE)
     List<AttributeData> attributeData;
+    Set<String> allowedTemplateActions;
+
+    InternalEntityInstance(EntityIdentity identity, SequencedMap<String, PlainDataEntry> data,
+            Collection<EntityLinkData> links, List<AttributeData> attributeData,
+            Set<String> allowedTemplateActions) {
+        this.identity = identity;
+        this.data = data;
+        this.links = links;
+        this.attributeData = attributeData;
+        this.allowedTemplateActions = Set.copyOf(allowedTemplateActions);
+    }
+
+    InternalEntityInstance(EntityIdentity identity, SequencedMap<String, PlainDataEntry> data,
+            Collection<EntityLinkData> links, List<AttributeData> attributeData) {
+        this(identity, data, links, attributeData, Set.of());
+    }
 
     /* package-private */ Optional<AttributeData> getByAttributeName(AttributeName attributeName) {
         for (var attributeDatum : attributeData) {

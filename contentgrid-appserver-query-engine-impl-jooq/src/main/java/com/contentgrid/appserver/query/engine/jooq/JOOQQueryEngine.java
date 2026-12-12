@@ -116,6 +116,21 @@ public class JOOQQueryEngine implements QueryEngine {
     @Override
     public SliceData findAll(@NonNull Application application, @NonNull Entity entity,
             @NonNull ThunkExpression<Boolean> expression, SortData sortData, @NonNull QueryPageData page) throws QueryEngineException {
+        return findAll(application, entity, expression, sortData, page,
+                TemplatePermissionProjection.forPredicates(application, entity, Map.of()));
+    }
+
+    @Override
+    public SliceData findAll(@NonNull Application application, @NonNull Entity entity,
+            @NonNull ThunkExpression<Boolean> expression, SortData sortData, @NonNull QueryPageData page,
+            @NonNull Map<String, ThunkExpression<Boolean>> templatePredicates) throws QueryEngineException {
+        return findAll(application, entity, expression, sortData, page,
+                TemplatePermissionProjection.forPredicates(application, entity, templatePredicates));
+    }
+
+    private SliceData findAll(@NonNull Application application, @NonNull Entity entity,
+            @NonNull ThunkExpression<Boolean> expression, SortData sortData, @NonNull QueryPageData page,
+            @NonNull TemplatePermissionProjection projection) throws QueryEngineException {
         var dslContext = resolver.resolve(application);
         var context = new JOOQContext(application, entity);
         var alias = context.getRootAlias();
@@ -127,18 +142,36 @@ public class JOOQQueryEngine implements QueryEngine {
         var offsetAndLimit = convertPageData(page);
 
         var condition = RESOLVER.resolveExpression(expression, context);
-        var results = dslContext.selectFrom(table)
-                .where(condition)
-                .orderBy(orderBy)
-                .offset(offsetAndLimit.offset())
-                .limit(offsetAndLimit.limit())
-                .fetch()
-                .intoMaps();
+
+        List<EntityData> entities;
+        if (projection.isEmpty()) {
+            entities = dslContext.selectFrom(table)
+                    .where(condition)
+                    .orderBy(orderBy)
+                    .offset(offsetAndLimit.offset())
+                    .limit(offsetAndLimit.limit())
+                    .fetch()
+                    .stream()
+                    .map(result -> EntityDataMapper.from(entity, result.intoMap()))
+                    .toList();
+        } else {
+            var fields = new ArrayList<Field<?>>(Arrays.asList(JOOQUtils.resolveAttributeFields(entity)));
+            fields.addAll(projection.getFields());
+            entities = dslContext.select(fields)
+                    .from(table)
+                    .where(condition)
+                    .orderBy(orderBy)
+                    .offset(offsetAndLimit.offset())
+                    .limit(offsetAndLimit.limit())
+                    .fetch()
+                    .stream()
+                    .map(result -> EntityDataMapper.from(entity, result.intoMap())
+                            .withAllowedTemplateActions(projection.allowedActions(result)))
+                    .toList();
+        }
 
         return SliceData.builder()
-                .entities(results.stream()
-                        .map(result -> EntityDataMapper.from(entity, result))
-                        .toList())
+                .entities(entities)
                 .build();
     }
 
@@ -166,6 +199,13 @@ public class JOOQQueryEngine implements QueryEngine {
     @Override
     public Optional<EntityData> findById(@NonNull Application application, @NonNull EntityRequest entityRequest,
             @NonNull ThunkExpression<Boolean> permitReadPredicate) {
+        return findById(application, entityRequest, permitReadPredicate, Map.of());
+    }
+
+    @Override
+    public Optional<EntityData> findById(@NonNull Application application, @NonNull EntityRequest entityRequest,
+            @NonNull ThunkExpression<Boolean> permitReadPredicate,
+            @NonNull Map<String, ThunkExpression<Boolean>> templatePredicates) {
         var dslContext = resolver.resolve(application);
         var entity = application.getRequiredEntityByName(entityRequest.getEntityName());
         var context = new JOOQContext(application, entity);
@@ -173,23 +213,24 @@ public class JOOQQueryEngine implements QueryEngine {
         var table = JOOQUtils.resolveTable(entity, alias);
         var primaryKey = JOOQUtils.resolvePrimaryKey(alias, entity);
 
+        var projection = TemplatePermissionProjection.forPredicates(application, entity, templatePredicates);
         var fields = new ArrayList<>(Arrays.asList(JOOQUtils.resolveAttributeFields(entity)));
         var condition = RESOLVER.resolveExpression(permitReadPredicate, context);
 
         fields.add(DSL.field(condition).as("_allow_read"));
+        fields.addAll(projection.getFields());
 
         return dslContext
                 .select(fields)
                 .from(table)
                 .where(primaryKey.eq(entityRequest.getEntityId().getValue()))
                 .fetchOptional()
-                .map(Record::intoMap)
                 .map(result -> {
-                    var entityData = EntityDataMapper.from(entity, result);
+                    var entityData = EntityDataMapper.from(entity, result.intoMap());
                     if(result.get("_allow_read") != Boolean.TRUE) {
                         throw new PermissionDeniedException(entityData.getIdentity());
                     }
-                    return entityData;
+                    return entityData.withAllowedTemplateActions(projection.allowedActions(result));
                 })
                 .map(checkVersionSatisfied(entityRequest));
     }
@@ -210,6 +251,14 @@ public class JOOQQueryEngine implements QueryEngine {
     public EntityData create(@NonNull Application application, @NonNull EntityCreateData data,
             @NonNull ThunkExpression<Boolean> permitCreatePredicate,
             @NonNull CreateEventConsumer createEventConsumer) throws QueryEngineException {
+        return create(application, data, permitCreatePredicate, createEventConsumer, Map.of());
+    }
+
+    @Override
+    public EntityData create(@NonNull Application application, @NonNull EntityCreateData data,
+            @NonNull ThunkExpression<Boolean> permitCreatePredicate,
+            @NonNull CreateEventConsumer createEventConsumer,
+            @NonNull Map<String, ThunkExpression<Boolean>> templatePredicates) throws QueryEngineException {
         var dslContext = resolver.resolve(application);
         var entity = application.getRequiredEntityByName(data.getEntityName());
         var primaryKey = JOOQUtils.resolvePrimaryKey(entity);
@@ -307,11 +356,16 @@ public class JOOQQueryEngine implements QueryEngine {
             }
         }
 
-        assertPermission(application, insertedData.getIdentity().toRequest(), permitCreatePredicate);
+        // Attach the projected permissions from the existing post-insert permission read, after all relations
+        // are linked, so relation-dependent hints see the final state. The event still receives the inserted data
+        // exactly as it was mapped from the insert.
+        var permission = findById(application, insertedData.getIdentity().toRequest(), permitCreatePredicate,
+                templatePredicates)
+                .orElseThrow(() -> new EntityIdNotFoundException(insertedData.getIdentity().toRequest()));
 
         createEventConsumer.onEntityCreate(application, insertedData);
 
-        return insertedData;
+        return insertedData.withAllowedTemplateActions(permission.getAllowedTemplateActions());
     }
 
     /**

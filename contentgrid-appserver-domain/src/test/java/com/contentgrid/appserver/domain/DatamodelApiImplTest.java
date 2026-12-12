@@ -125,9 +125,11 @@ import com.contentgrid.appserver.domain.values.exception.EntityIdNotFoundExcepti
 import com.contentgrid.appserver.query.engine.api.thunx.expression.SearchComparison;
 import com.contentgrid.hateoas.pagination.api.Pagination;
 import com.contentgrid.hateoas.uritemplate.ParameterizedUriTemplateParser;
+import com.contentgrid.thunx.predicates.model.Comparison;
 import com.contentgrid.thunx.predicates.model.LogicalOperation;
 import com.contentgrid.thunx.predicates.model.Scalar;
 import com.contentgrid.thunx.predicates.model.SymbolicReference;
+import com.contentgrid.thunx.predicates.model.ThunkExpression;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.math.BigDecimal;
@@ -2950,6 +2952,107 @@ class DatamodelApiImplTest {
                                     PDF_ATTRIBUTE.getAttributes().stream()
                                             .map(nested -> new SimpleAttributeData<>(nested.getName(), null))
                                             .toList()));
+        }
+    }
+
+    @Nested
+    class TemplatePermissions {
+
+        private static final Map<String, ThunkExpression<Boolean>> TEMPLATE_PREDICATES = Map.of(
+                "item:update", Comparison.less(SymbolicReference.parse("entity.amount"), Scalar.of(100L)),
+                "relation:add:members", Scalar.of(true)
+        );
+
+        private AuthorizationContext restrictedContext() {
+            return new AuthorizationContext(Scalar.of(true), null, true, TEMPLATE_PREDICATES);
+        }
+
+        @Test
+        void findByIdCarriesTheAllowedTemplateActions() {
+            var entityId = EntityId.of(UUID.randomUUID());
+            Mockito.when(queryEngine.findById(any(), any(), any(), eq(TEMPLATE_PREDICATES)))
+                    .thenReturn(Optional.of(new EntityData(
+                            EntityIdentity.forEntity(INVOICE.getName(), entityId),
+                            List.of(),
+                            Set.of("item:update")
+                    )));
+
+            var result = datamodelApi.findById(APPLICATION,
+                    EntityRequest.forEntity(INVOICE.getName(), entityId), restrictedContext());
+
+            assertThat(result).isPresent();
+            assertThat(result.get().getAllowedTemplateActions()).containsExactly("item:update");
+            Mockito.verify(queryEngine, Mockito.never()).findById(any(), any(), any());
+        }
+
+        @Test
+        void findByIdUsesTheOriginalReadWithoutTemplatePredicates() {
+            var entityId = EntityId.of(UUID.randomUUID());
+            Mockito.when(queryEngine.findById(any(), any(), any()))
+                    .thenReturn(Optional.of(new EntityData(
+                            EntityIdentity.forEntity(INVOICE.getName(), entityId),
+                            List.of()
+                    )));
+
+            var result = datamodelApi.findById(APPLICATION,
+                    EntityRequest.forEntity(INVOICE.getName(), entityId), AuthorizationContext.allowAll());
+
+            assertThat(result).isPresent();
+            assertThat(result.get().getAllowedTemplateActions()).isEmpty();
+            Mockito.verify(queryEngine, Mockito.never()).findById(any(), any(), any(), any());
+        }
+
+        @Test
+        void findAllCarriesTheAllowedTemplateActionsAndKeepsTheCountPredicate() {
+            Mockito.when(queryEngine.findAll(any(), any(), any(), any(), any(), eq(TEMPLATE_PREDICATES)))
+                    .thenReturn(SliceData.builder()
+                            .entities(List.of(
+                                    new EntityData(EntityIdentity.forEntity(INVOICE.getName(),
+                                            EntityId.of(UUID.randomUUID())), List.of(), Set.of("item:update")),
+                                    new EntityData(EntityIdentity.forEntity(INVOICE.getName(),
+                                            EntityId.of(UUID.randomUUID())), List.of())
+                            ))
+                            .build());
+            Mockito.doReturn(ItemCount.exact(1000)).when(queryEngine).count(any(), any(), any());
+
+            var result = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS,
+                    new EncodedCursorPagination(null, 1, SortData.unsorted()), restrictedContext());
+
+            assertThat(result.getContent())
+                    .extracting(EntityInstance::getAllowedTemplateActions)
+                    .containsExactly(Set.of("item:update"));
+
+            var requestPredicate = ArgumentCaptor.forClass(ThunkExpression.class);
+            Mockito.verify(queryEngine).findAll(any(), any(), requestPredicate.capture(), any(), any(),
+                    eq(TEMPLATE_PREDICATES));
+            var countPredicate = ArgumentCaptor.forClass(ThunkExpression.class);
+            Mockito.verify(queryEngine).count(any(), any(), countPredicate.capture());
+            assertThat(countPredicate.getValue())
+                    .as("the pagination count keeps the request predicate and never evaluates template permissions")
+                    .isSameAs(requestPredicate.getValue());
+            Mockito.verify(queryEngine, Mockito.never()).findAll(any(), any(), any(), any(), any());
+        }
+
+        @Test
+        void createCarriesTheAllowedTemplateActions() throws InvalidPropertyDataException {
+            var entityId = EntityId.of(UUID.randomUUID());
+            Mockito.when(queryEngine.create(any(), any(), any(), any(), eq(TEMPLATE_PREDICATES)))
+                    .thenReturn(new EntityData(
+                            EntityIdentity.forEntity(INVOICE.getName(), entityId),
+                            List.of(),
+                            Set.of("item:update")
+                    ));
+
+            var result = datamodelApi.create(APPLICATION, INVOICE.getName(), MapRequestInputData.fromMap(Map.of(
+                            "number", "1",
+                            "amount", 1.50,
+                            "confidentiality", "public",
+                            "customer", new RelationDataEntry(PERSON.getName(), EntityId.of(UUID.randomUUID()))
+                    )),
+                    restrictedContext());
+
+            assertThat(result.getAllowedTemplateActions()).containsExactly("item:update");
+            Mockito.verify(queryEngine, Mockito.never()).create(any(), any(), any(), any());
         }
     }
 

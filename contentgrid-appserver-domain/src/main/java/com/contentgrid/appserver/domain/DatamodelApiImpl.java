@@ -201,7 +201,10 @@ public class DatamodelApiImpl implements DatamodelApi, EntityLinkApi {
 
         // Request one extra row, so we can see if it's present → there is a next page
         var page = new OffsetData(offsetData.getLimit() + 1, offsetData.getOffset());
-        var result = queryEngine.findAll(application, entity, fullFilter, sort, page);
+        var templatePredicates = authorizationContext.templatePredicates();
+        var result = templatePredicates.isEmpty()
+                ? queryEngine.findAll(application, entity, fullFilter, sort, page)
+                : queryEngine.findAll(application, entity, fullFilter, sort, page, templatePredicates);
         var hasNext = result.getEntities().size() > offsetData.getLimit();
 
         PaginationControls controls = EncodedCursorSupport.makeControls(cursorCodec, pagination, entity.getName(),
@@ -262,7 +265,10 @@ public class DatamodelApiImpl implements DatamodelApi, EntityLinkApi {
             @NonNull AuthorizationContext authorizationContext
     ) {
         var outputMapper = createOutputDataMapper(application, entityRequest.getEntityName());
-        return queryEngine.findById(application, entityRequest, authorizationContext.predicate())
+        var templatePredicates = authorizationContext.templatePredicates();
+        return (templatePredicates.isEmpty()
+                ? queryEngine.findById(application, entityRequest, authorizationContext.predicate())
+                : queryEngine.findById(application, entityRequest, authorizationContext.predicate(), templatePredicates))
                 .map(outputMapper::mapAttributes);
     }
 
@@ -310,7 +316,12 @@ public class DatamodelApiImpl implements DatamodelApi, EntityLinkApi {
         var outputMapper = createOutputDataMapper(application, entityName);
 
         CreateEventConsumer onCreate = new EventConsumerImpl(outputMapper);
-        return outputMapper.mapAttributes(queryEngine.create(application, createData, authorizationContext.predicate(), onCreate));
+        var templatePredicates = authorizationContext.templatePredicates();
+        var created = templatePredicates.isEmpty()
+                ? queryEngine.create(application, createData, authorizationContext.predicate(), onCreate)
+                : queryEngine.create(application, createData, authorizationContext.predicate(), onCreate,
+                        templatePredicates);
+        return outputMapper.mapAttributes(created);
     }
 
 
@@ -651,7 +662,8 @@ public class DatamodelApiImpl implements DatamodelApi, EntityLinkApi {
                     entityData.getIdentity(),
                     Collections.unmodifiableSequencedMap(data),
                     linkData,
-                    entityData.getAttributes()
+                    entityData.getAttributes(),
+                    entityData.getAllowedTemplateActions()
             );
         }
 

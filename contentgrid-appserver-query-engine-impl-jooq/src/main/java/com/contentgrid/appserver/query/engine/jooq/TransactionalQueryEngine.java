@@ -21,6 +21,7 @@ import com.contentgrid.appserver.query.engine.api.data.SortData;
 import com.contentgrid.appserver.query.engine.api.exception.ConcurrencyFailureException;
 import com.contentgrid.appserver.query.engine.api.exception.QueryEngineException;
 import com.contentgrid.thunx.predicates.model.ThunkExpression;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
@@ -75,10 +76,28 @@ public class TransactionalQueryEngine implements QueryEngine {
     }
 
     @Override
+    public SliceData findAll(@NonNull Application application, @NonNull Entity entity,
+            @NonNull ThunkExpression<Boolean> expression, SortData sortData, @NonNull QueryPageData page,
+            @NonNull Map<String, ThunkExpression<Boolean>> templatePredicates) throws QueryEngineException {
+        return runInReadOnlyTransaction(() ->
+                delegate.findAll(application, entity, expression, sortData, page, templatePredicates)
+        );
+    }
+
+    @Override
     public Optional<EntityData> findById(@NonNull Application application, @NonNull EntityRequest entityRequest,
             @NonNull ThunkExpression<Boolean> permitReadPredicate) throws QueryEngineException {
         return runInReadOnlyTransaction(() ->
                 delegate.findById(application, entityRequest, permitReadPredicate)
+        );
+    }
+
+    @Override
+    public Optional<EntityData> findById(@NonNull Application application, @NonNull EntityRequest entityRequest,
+            @NonNull ThunkExpression<Boolean> permitReadPredicate,
+            @NonNull Map<String, ThunkExpression<Boolean>> templatePredicates) throws QueryEngineException {
+        return runInReadOnlyTransaction(() ->
+                delegate.findById(application, entityRequest, permitReadPredicate, templatePredicates)
         );
     }
 
@@ -88,6 +107,16 @@ public class TransactionalQueryEngine implements QueryEngine {
             @NonNull CreateEventConsumer createEventConsumer) throws QueryEngineException {
         return runInWriteTransaction(() ->
                 delegate.create(application, data, permitCreatePredicate, createEventConsumer)
+        );
+    }
+
+    @Override
+    public EntityData create(@NonNull Application application, @NonNull EntityCreateData data,
+            @NonNull ThunkExpression<Boolean> permitCreatePredicate,
+            @NonNull CreateEventConsumer createEventConsumer,
+            @NonNull Map<String, ThunkExpression<Boolean>> templatePredicates) throws QueryEngineException {
+        return runInWriteTransaction(() ->
+                delegate.create(application, data, permitCreatePredicate, createEventConsumer, templatePredicates)
         );
     }
 

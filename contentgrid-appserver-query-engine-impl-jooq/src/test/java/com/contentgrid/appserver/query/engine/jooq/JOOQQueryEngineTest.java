@@ -2,6 +2,7 @@ package com.contentgrid.appserver.query.engine.jooq;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -87,6 +88,7 @@ import com.contentgrid.appserver.query.engine.api.exception.RequiredConstraintVi
 import com.contentgrid.appserver.query.engine.api.exception.UniqueConstraintViolationException;
 import com.contentgrid.appserver.query.engine.api.exception.UnsatisfiedVersionException;
 import com.contentgrid.appserver.query.engine.api.thunx.expression.SearchComparison;
+import com.contentgrid.appserver.query.engine.jooq.count.JOOQTimedCountStrategy;
 import com.contentgrid.appserver.query.engine.jooq.test.JooqTest;
 import com.contentgrid.thunx.predicates.model.Comparison;
 import com.contentgrid.thunx.predicates.model.LogicalOperation;
@@ -98,16 +100,23 @@ import com.contentgrid.thunx.predicates.model.Variable;
 import com.fasterxml.uuid.Generators;
 import com.fasterxml.uuid.impl.TimeBasedEpochRandomGenerator;
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.assertj.core.api.InstanceOfAssertFactories;
 import org.jooq.DSLContext;
+import org.jooq.ExecuteContext;
+import org.jooq.ExecuteListener;
 import org.jooq.impl.DSL;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -118,6 +127,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.PlatformTransactionManager;
 
 @JooqTest
 class JOOQQueryEngineTest {
@@ -439,10 +449,54 @@ class JOOQQueryEngineTest {
     private static final EntityId PRODUCT3_ID = EntityId.of(UUID_GENERATOR.generate());
     private static final EntityId ADDRESS1_ID = EntityId.of(UUID_GENERATOR.generate());
     private static final EntityId ADDRESS2_ID = EntityId.of(UUID_GENERATOR.generate());
+    private static final EntityId REPORT_ID = EntityId.of(UUID_GENERATOR.generate());
 
     private static final Variable ENTITY_VAR = Variable.named("entity");
 
     private static final ThunkExpression<Boolean> TRUE_EXPRESSION = Scalar.of(true);
+
+    private static final Map<String, ThunkExpression<Boolean>> INVOICE_TEMPLATE_PREDICATES =
+            invoiceTemplatePredicates();
+
+    private static final Map<String, ThunkExpression<Boolean>> INVOICE_CREATE_TEMPLATE_PREDICATES =
+            invoiceCreateTemplatePredicates();
+
+    private static Map<String, ThunkExpression<Boolean>> invoiceTemplatePredicates() {
+        Map<String, ThunkExpression<Boolean>> predicates = new LinkedHashMap<>();
+        // a residual on a nullable-in-practice column: invoice 1 matches, invoice 2 does not
+        predicates.put("item:update", Comparison.less(
+                SymbolicReference.parse("entity.received"), Scalar.of(LocalDate.parse("2025-02-01"))));
+        // a second label with the exact same predicate, so it has to share the projected field
+        predicates.put("relation:add:products", Comparison.less(
+                SymbolicReference.parse("entity.received"), Scalar.of(LocalDate.parse("2025-02-01"))));
+        // a capability pinned to one row by its canonical UUID string
+        predicates.put("item:delete", Comparison.areEqual(
+                SymbolicReference.parse("entity.id"), Scalar.of(INVOICE2_ID.getValue().toString())));
+        // unconditional allow and deny
+        predicates.put("relation:add:members", Scalar.of(true));
+        predicates.put("relation:clear:members", Scalar.of(false));
+        // evaluates to SQL NULL for the invoice without content, which is not a grant
+        predicates.put("relation:set:vendor", Comparison.notEqual(
+                SymbolicReference.parse("entity.content.length"), Scalar.of(100L)));
+        return Collections.unmodifiableMap(predicates);
+    }
+
+    private static Map<String, ThunkExpression<Boolean>> invoiceCreateTemplatePredicates() {
+        Map<String, ThunkExpression<Boolean>> predicates = new LinkedHashMap<>();
+        predicates.put("item:update", Comparison.less(SymbolicReference.parse("entity.amount"), Scalar.of(100L)));
+        // both relation capabilities depend on the non-owning relation that is only linked after the insert,
+        // and they reuse the same relation variable name on purpose
+        predicates.put("relation:add:products", SearchComparison.areEqual(
+                SymbolicReference.of(ENTITY_VAR, SymbolicReference.path("products"),
+                        SymbolicReference.pathVar("x"), SymbolicReference.path("code")),
+                Scalar.of("code_1")));
+        predicates.put("relation:clear:products", SearchComparison.areEqual(
+                SymbolicReference.of(ENTITY_VAR, SymbolicReference.path("products"),
+                        SymbolicReference.pathVar("x"), SymbolicReference.path("code")),
+                Scalar.of("code_9")));
+        return Collections.unmodifiableMap(predicates);
+    }
+
 
     private static final MultivalueAttribute DOCUMENT_TAGS = MultivalueAttribute.builder()
             .name(AttributeName.of("tags"))
@@ -475,6 +529,27 @@ class JOOQQueryEngineTest {
             .entity(DOCUMENT)
             .build();
 
+    // A model column that looks exactly like the first projection alias, to prove projected permissions
+    // never shadow or leak into the document attributes
+    private static final SimpleAttribute REPORT_MARKER = SimpleAttribute.builder()
+            .name(AttributeName.of("marker"))
+            .column(ColumnName.of("_template_permission_0"))
+            .type(Type.TEXT)
+            .build();
+
+    private static final Entity REPORT = Entity.builder()
+            .name(EntityName.of("report"))
+            .table(TableName.of("report"))
+            .pathSegment(PathSegmentName.of("reports"))
+            .linkName(LinkName.of("reports"))
+            .attribute(REPORT_MARKER)
+            .build();
+
+    private static final Application ALIAS_APPLICATION = Application.builder()
+            .name(ApplicationName.of("alias-application"))
+            .entity(REPORT)
+            .build();
+
     @MockitoBean
     private CreateEventConsumer createEventConsumer;
 
@@ -499,15 +574,20 @@ class JOOQQueryEngineTest {
     @Autowired
     private QueryEngine queryEngine;
 
+    @Autowired
+    private PlatformTransactionManager transactionManager;
+
     @BeforeEach
     void setup() {
         tableCreator.createTables(APPLICATION);
         tableCreator.createTables(TEXT_SET_APPLICATION);
+        tableCreator.createTables(ALIAS_APPLICATION);
         insertData();
     }
 
     @AfterEach
     void cleanup() {
+        tableCreator.dropTables(ALIAS_APPLICATION);
         tableCreator.dropTables(TEXT_SET_APPLICATION);
         tableCreator.dropTables(APPLICATION);
     }
@@ -593,6 +673,11 @@ class JOOQQueryEngineTest {
         dslContext.insertInto(DSL.table(DSL.name("address")), DSL.field(DSL.name("id"), UUID.class))
                 .values(ADDRESS1_ID.getValue())
                 .values(ADDRESS2_ID.getValue())
+                .execute();
+        dslContext.insertInto(DSL.table(DSL.name("report")),
+                        DSL.field(DSL.name("id"), UUID.class),
+                        DSL.field(DSL.name("_template_permission_0"), String.class))
+                .values(REPORT_ID.getValue(), "looks-like-an-alias")
                 .execute();
     }
 
@@ -829,6 +914,152 @@ class JOOQQueryEngineTest {
         assertThat(queryEngine.findById(APPLICATION, EntityRequest.forEntity(INVOICE.getName(), INVOICE1_ID), expression))
                 .isPresent();
         assertThrows(PermissionDeniedException.class, () -> queryEngine.findById(APPLICATION, EntityRequest.forEntity(INVOICE.getName(), INVOICE2_ID), expression));
+    }
+
+    @Test
+    void findByIdProjectsTheAllowedTemplateActionsPerRow() {
+        var first = queryEngine.findById(APPLICATION, EntityRequest.forEntity(INVOICE.getName(), INVOICE1_ID),
+                TRUE_EXPRESSION, INVOICE_TEMPLATE_PREDICATES).orElseThrow();
+        var second = queryEngine.findById(APPLICATION, EntityRequest.forEntity(INVOICE.getName(), INVOICE2_ID),
+                TRUE_EXPRESSION, INVOICE_TEMPLATE_PREDICATES).orElseThrow();
+        var third = queryEngine.findById(APPLICATION, EntityRequest.forEntity(INVOICE.getName(), INVOICE3_ID),
+                TRUE_EXPRESSION, INVOICE_TEMPLATE_PREDICATES).orElseThrow();
+
+        assertThat(first.getAllowedTemplateActions())
+                .containsExactlyInAnyOrder("item:update", "relation:add:products", "relation:add:members");
+        assertThat(second.getAllowedTemplateActions())
+                .as("a row-id capability matches its own row only, a SQL NULL residual is not a grant, and "
+                        + "constant decisions do not need SQL")
+                .containsExactlyInAnyOrder("item:delete", "relation:add:members");
+        assertThat(third.getAllowedTemplateActions())
+                .containsExactlyInAnyOrder("relation:set:vendor", "relation:add:members");
+
+        assertThat(first.getAttributes())
+                .extracting(AttributeData::getName)
+                .extracting(AttributeName::getValue)
+                .as("the read predicate and the projected permissions are metadata, not attributes")
+                .doesNotContain("_allow_read")
+                .noneMatch(name -> name.startsWith("_template_permission_"));
+    }
+
+    @Test
+    void findByIdStillDeniesUnreadableRowsAndReturnsEmptyForMissingRows() {
+        assertThatThrownBy(() -> queryEngine.findById(APPLICATION,
+                EntityRequest.forEntity(INVOICE.getName(), INVOICE2_ID), Scalar.of(false), INVOICE_TEMPLATE_PREDICATES))
+                .isInstanceOf(PermissionDeniedException.class);
+
+        assertThat(queryEngine.findById(APPLICATION,
+                EntityRequest.forEntity(INVOICE.getName(), EntityId.of(UUID_GENERATOR.generate())),
+                TRUE_EXPRESSION, INVOICE_TEMPLATE_PREDICATES))
+                .isEmpty();
+    }
+
+    @Test
+    void findAllProjectsTheTemplatePermissionsInTheSameSelect() {
+        var executedStatements = new ArrayList<String>();
+        var countingQueryEngine = countingQueryEngine(executedStatements);
+
+        var slice = countingQueryEngine.findAll(APPLICATION, INVOICE, TRUE_EXPRESSION, null, DEFAULT_PAGE_DATA,
+                INVOICE_TEMPLATE_PREDICATES);
+
+        assertThat(executedStatements)
+                .as("no extra statement is executed just to evaluate template permissions")
+                .hasSize(1);
+        var sql = executedStatements.getFirst();
+        assertThat(sql.split("as \"_template_permission_", -1).length - 1)
+                .as("the two labels that share a predicate are projected once; the four nonconstant "
+                        + "predicates need three fields")
+                .isEqualTo(3);
+
+        var allowedActionsById = slice.getEntities().stream()
+                .collect(Collectors.toMap(EntityData::getId, EntityData::getAllowedTemplateActions));
+        assertThat(allowedActionsById.get(INVOICE1_ID))
+                .containsExactlyInAnyOrder("item:update", "relation:add:products", "relation:add:members");
+        assertThat(allowedActionsById.get(INVOICE2_ID))
+                .containsExactlyInAnyOrder("item:delete", "relation:add:members");
+        assertThat(allowedActionsById.get(INVOICE3_ID))
+                .containsExactlyInAnyOrder("relation:set:vendor", "relation:add:members");
+    }
+
+    @Test
+    void theCountQueryDoesNotEvaluateTemplatePermissions() {
+        var executedStatements = new ArrayList<String>();
+        var countingQueryEngine = countingQueryEngine(executedStatements);
+
+        countingQueryEngine.count(APPLICATION, INVOICE, TRUE_EXPRESSION);
+
+        assertThat(executedStatements)
+                .anySatisfy(sql -> assertThat(sql).startsWith("select count(*)"));
+        assertThat(executedStatements)
+                .allSatisfy(sql -> assertThat(sql).doesNotContain("_template_permission_"));
+    }
+
+    @Test
+    void createProjectsTemplatePermissionsFromTheExistingPermissionRead() {
+        var legacyStatements = new ArrayList<String>();
+        countingQueryEngine(legacyStatements)
+                .create(APPLICATION, invoiceCreateData("template-legacy-1"), TRUE_EXPRESSION, createEventConsumer);
+
+        var projectedStatements = new ArrayList<String>();
+        var created = countingQueryEngine(projectedStatements)
+                .create(APPLICATION, invoiceCreateData("template-projected-1"), TRUE_EXPRESSION, createEventConsumer,
+                        INVOICE_CREATE_TEMPLATE_PREDICATES);
+
+        assertThat(created.getAllowedTemplateActions())
+                .as("the relation-dependent capability sees the links created after the insert")
+                .containsExactlyInAnyOrder("item:update", "relation:add:products");
+        assertThat(projectedStatements)
+                .as("projection reuses the post-insert permission read, so the statement count is unchanged")
+                .hasSameSizeAs(legacyStatements);
+    }
+
+    @Test
+    void projectionAliasesDoNotShadowModelColumnsThatLookLikeThem() {
+        var predicates = Map.<String, ThunkExpression<Boolean>>of("item:update",
+                Comparison.areEqual(SymbolicReference.parse("entity.marker"), Scalar.of("looks-like-an-alias")));
+
+        var actual = queryEngine.findById(ALIAS_APPLICATION,
+                EntityRequest.forEntity(REPORT.getName(), REPORT_ID), TRUE_EXPRESSION, predicates).orElseThrow();
+
+        assertThat(actual.getAllowedTemplateActions()).containsExactly("item:update");
+        assertThat(actual.getAttributes())
+                .extracting(AttributeData::getName)
+                .as("the alias field stays out of the attributes and the model column with the same name is not shadowed")
+                .containsExactly(REPORT_MARKER.getName());
+        assertThat(assertInstanceOf(SimpleAttributeData.class,
+                actual.getAttributeByName(REPORT_MARKER.getName()).orElseThrow()).getValue())
+                .isEqualTo("looks-like-an-alias");
+    }
+
+    private TransactionalQueryEngine countingQueryEngine(List<String> executedStatements) {
+        var listener = new ExecuteListener() {
+            @Override
+            public void executeStart(ExecuteContext ctx) {
+                if (ctx.sql() != null) {
+                    executedStatements.add(ctx.sql());
+                }
+            }
+        };
+        var countingContext = DSL.using(dslContext.configuration().deriveAppending(listener));
+        var engine = new JOOQQueryEngine(application -> countingContext,
+                new JOOQTimedCountStrategy(Duration.ofMillis(500)));
+        return new TransactionalQueryEngine(engine, transactionManager);
+    }
+
+    private static EntityCreateData invoiceCreateData(String number) {
+        return EntityCreateData.builder()
+                .entityName(INVOICE.getName())
+                .attribute(new SimpleAttributeData<>(INVOICE_NUMBER.getName(), number))
+                .attribute(new SimpleAttributeData<>(INVOICE_AMOUNT.getName(), BigDecimal.valueOf(25.0)))
+                .relation(XToOneRelationData.builder()
+                        .name(INVOICE_CUSTOMER.getSourceEndPoint().getName())
+                        .ref(ALICE_ID)
+                        .build())
+                .relation(XToManyRelationData.builder()
+                        .name(INVOICE_PRODUCTS.getSourceEndPoint().getName())
+                        .ref(PRODUCT1_ID)
+                        .build())
+                .build();
     }
 
     static Stream<ThunkExpression<Boolean>> invalidExpressions() {
@@ -2712,6 +2943,7 @@ class JOOQQueryEngineTest {
         orders = queryEngine.findAll(APPLICATION, ORDER, Comparison.notEqual(SymbolicReference.parse("entity.order"), Scalar.of("TEST")), null, new OffsetData(40, 0));
         assertEquals(0, orders.getEntities().size());
     }
+
 
     static Stream<Arguments> countExpressions() {
         return Stream.of(

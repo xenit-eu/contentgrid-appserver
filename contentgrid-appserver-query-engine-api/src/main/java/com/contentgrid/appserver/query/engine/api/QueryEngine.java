@@ -13,6 +13,7 @@ import com.contentgrid.appserver.query.engine.api.data.SliceData;
 import com.contentgrid.appserver.query.engine.api.data.SortData;
 import com.contentgrid.appserver.query.engine.api.exception.QueryEngineException;
 import com.contentgrid.thunx.predicates.model.ThunkExpression;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import lombok.NonNull;
@@ -48,6 +49,22 @@ public interface QueryEngine {
             SortData sortData, @NonNull QueryPageData page) throws QueryEngineException;
 
     /**
+     * Finds all entities that match the given expression, projecting the labeled template permissions as row
+     * metadata on each returned {@link EntityData}.
+     * <p>
+     * The default implementation delegates without projecting, so a query engine that does not support the
+     * projection still answers the same entities; their allowed template actions are simply empty.
+     *
+     * @param templatePredicates the HAL-FORMS action labels and the permission predicate each label requires
+     * @see #findAll(Application, Entity, ThunkExpression, SortData, QueryPageData)
+     */
+    default SliceData findAll(@NonNull Application application, @NonNull Entity entity,
+            @NonNull ThunkExpression<Boolean> expression, SortData sortData, @NonNull QueryPageData page,
+            @NonNull Map<String, ThunkExpression<Boolean>> templatePredicates) throws QueryEngineException {
+        return findAll(application, entity, expression, sortData, page);
+    }
+
+    /**
      * Finds an entity that matches the requested identity
      *
      * @param application the application context
@@ -58,6 +75,22 @@ public interface QueryEngine {
     Optional<EntityData> findById(@NonNull Application application, @NonNull EntityRequest entityRequest,
             @NonNull ThunkExpression<Boolean> permitReadPredicate)
             throws QueryEngineException;
+
+    /**
+     * Finds an entity that matches the requested identity, projecting the labeled template permissions as row
+     * metadata on the returned {@link EntityData}.
+     * <p>
+     * The default implementation delegates without projecting, so a query engine that does not support the
+     * projection still answers the same entity; its allowed template actions are simply empty.
+     *
+     * @param templatePredicates the HAL-FORMS action labels and the permission predicate each label requires
+     * @see #findById(Application, EntityRequest, ThunkExpression)
+     */
+    default Optional<EntityData> findById(@NonNull Application application, @NonNull EntityRequest entityRequest,
+            @NonNull ThunkExpression<Boolean> permitReadPredicate,
+            @NonNull Map<String, ThunkExpression<Boolean>> templatePredicates) throws QueryEngineException {
+        return findById(application, entityRequest, permitReadPredicate);
+    }
 
     /**
      * Creates an entity with the given data and relations.
@@ -71,6 +104,23 @@ public interface QueryEngine {
     EntityData create(@NonNull Application application, @NonNull EntityCreateData data,
             @NonNull ThunkExpression<Boolean> permitCreatePredicate,
             @NonNull CreateEventConsumer createEventConsumer) throws QueryEngineException;
+
+    /**
+     * Creates an entity with the given data and relations, projecting the labeled template permissions as row
+     * metadata on the returned {@link EntityData}.
+     * <p>
+     * The default implementation delegates without projecting, so a query engine that does not support the
+     * projection still creates the same entity; its allowed template actions are simply empty.
+     *
+     * @param templatePredicates the HAL-FORMS action labels and the permission predicate each label requires
+     * @see #create(Application, EntityCreateData, ThunkExpression, CreateEventConsumer)
+     */
+    default EntityData create(@NonNull Application application, @NonNull EntityCreateData data,
+            @NonNull ThunkExpression<Boolean> permitCreatePredicate,
+            @NonNull CreateEventConsumer createEventConsumer,
+            @NonNull Map<String, ThunkExpression<Boolean>> templatePredicates) throws QueryEngineException {
+        return create(application, data, permitCreatePredicate, createEventConsumer);
+    }
 
     /**
      * Updates an entity with the given data.
