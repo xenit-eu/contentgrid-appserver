@@ -43,3 +43,12 @@ dependencies {
     testRuntimeOnly 'org.flywaydb:flyway-database-postgresql'
 
 }
+
+// Selects the OPA image for the real-sidecar tests: -Popa.test.image=... or OPA_TEST_IMAGE, defaulting to the
+// appserver integration-test version.
+tasks.named('test') {
+    systemProperty 'opa.test.image', providers.gradleProperty('opa.test.image')
+            .orElse(providers.environmentVariable('OPA_TEST_IMAGE'))
+            .orElse('openpolicyagent/opa:1.15.2-static')
+            .get()
+}

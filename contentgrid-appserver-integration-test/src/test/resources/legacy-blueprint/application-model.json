@@ -1,0 +1,299 @@
+{
+  "$schema": "https://contentgrid.cloud/schemas/application-schema.json",
+  "applicationName": "default",
+  "version": "1.0.0",
+  "entities": [
+    {
+      "name": "customer",
+      "title": "Client",
+      "collectionTitle": "Customers",
+      "description": "Company or person that acts like a client",
+      "table": "customer",
+      "pathSegment": "customers",
+      "linkName": "customer",
+      "primaryKey": {
+        "type": "simple",
+        "name": "id",
+        "dataType": "uuid",
+        "columnName": "id",
+        "flags": [
+          "readOnly"
+        ]
+      },
+      "attributes": [
+        {
+          "type": "simple",
+          "name": "_version",
+          "dataType": "long",
+          "columnName": "_version",
+          "flags": [
+            "eTag"
+          ]
+        },
+        {
+          "type": "simple",
+          "name": "name",
+          "description": "Full name of the customer",
+          "dataType": "text",
+          "columnName": "name",
+          "title": "Customer name"
+        },
+        {
+          "type": "simple",
+          "name": "vat",
+          "description": "VAT number of the customer",
+          "dataType": "text",
+          "columnName": "vat",
+          "constraints": [
+            {
+              "type": "required"
+            },
+            {
+              "type": "unique"
+            }
+          ],
+          "title": "VAT number"
+        },
+        {
+          "type": "content",
+          "name": "content",
+          "pathSegment": "content",
+          "linkName": "content",
+          "idColumn": "content__id",
+          "fileNameColumn": "content__filename",
+          "mimeTypeColumn": "content__mimetype",
+          "lengthColumn": "content__length",
+          "title": "Content"
+        },
+        {
+          "type": "simple",
+          "name": "birthday",
+          "dataType": "datetime",
+          "columnName": "birthday",
+          "title": "Birthday"
+        },
+        {
+          "type": "simple",
+          "name": "gender",
+          "dataType": "text",
+          "columnName": "gender",
+          "constraints": [
+            {
+              "type": "allowedValues",
+              "values": [
+                "female",
+                "male"
+              ]
+            }
+          ],
+          "title": "Gender"
+        },
+        {
+          "type": "simple",
+          "name": "total_spend",
+          "description": "Total amount of money spent (in euros)",
+          "dataType": "long",
+          "columnName": "total_spend",
+          "title": "Total Amount Spent"
+        },
+        {
+          "type": "composite",
+          "name": "audit_metadata",
+          "flags": [
+            "readOnly"
+          ],
+          "attributes": [
+            {
+              "type": "user",
+              "name": "created_by",
+              "idColumn": "audit_metadata__created_by_id",
+              "namespaceColumn": "audit_metadata__created_by_ns",
+              "userNameColumn": "audit_metadata__created_by_name",
+              "flags": [
+                "creator"
+              ]
+            },
+            {
+              "type": "simple",
+              "name": "created_date",
+              "dataType": "datetime",
+              "columnName": "audit_metadata__created_date",
+              "flags": [
+                "createdDate"
+              ]
+            },
+            {
+              "type": "user",
+              "name": "last_modified_by",
+              "idColumn": "audit_metadata__last_modified_by_id",
+              "namespaceColumn": "audit_metadata__last_modified_by_ns",
+              "userNameColumn": "audit_metadata__last_modified_by_name",
+              "flags": [
+                "modifier"
+              ]
+            },
+            {
+              "type": "simple",
+              "name": "last_modified_date",
+              "dataType": "datetime",
+              "columnName": "audit_metadata__last_modified_date",
+              "flags": [
+                "modifiedDate"
+              ]
+            }
+          ],
+          "title": "Audit metadata"
+        }
+      ],
+      "searchFilters": [
+        {
+          "name": "vat",
+          "attributePath": [
+            {
+              "name": "vat",
+              "type": "attr"
+            }
+          ],
+          "title": "VAT number",
+          "type": "exact"
+        },
+        {
+          "name": "content.size",
+          "attributePath": [
+            {
+              "name": "content",
+              "type": "attr"
+            },
+            {
+              "name": "length",
+              "type": "attr"
+            }
+          ],
+          "title": "Content Length",
+          "type": "exact"
+        },
+        {
+          "name": "content.mimetype",
+          "attributePath": [
+            {
+              "name": "content",
+              "type": "attr"
+            },
+            {
+              "name": "mimetype",
+              "type": "attr"
+            }
+          ],
+          "title": "Customer Document Mimetype",
+          "type": "exact"
+        },
+        {
+          "name": "content.filename",
+          "attributePath": [
+            {
+              "name": "content",
+              "type": "attr"
+            },
+            {
+              "name": "filename",
+              "type": "attr"
+            }
+          ],
+          "title": "Customer Document Filename",
+          "type": "exact"
+        },
+        {
+          "name": "birthday",
+          "attributePath": [
+            {
+              "name": "birthday",
+              "type": "attr"
+            }
+          ],
+          "title": "Birthday",
+          "type": "exact"
+        },
+        {
+          "name": "gender",
+          "attributePath": [
+            {
+              "name": "gender",
+              "type": "attr"
+            }
+          ],
+          "title": "Gender",
+          "type": "exact"
+        }
+      ],
+      "sortableFields": [
+        {
+          "name": "vat",
+          "attributePath": [
+            {
+              "name": "vat",
+              "type": "attr"
+            }
+          ]
+        },
+        {
+          "name": "content.size",
+          "attributePath": [
+            {
+              "name": "content",
+              "type": "attr"
+            },
+            {
+              "name": "length",
+              "type": "attr"
+            }
+          ]
+        },
+        {
+          "name": "content.mimetype",
+          "attributePath": [
+            {
+              "name": "content",
+              "type": "attr"
+            },
+            {
+              "name": "mimetype",
+              "type": "attr"
+            }
+          ]
+        },
+        {
+          "name": "content.filename",
+          "attributePath": [
+            {
+              "name": "content",
+              "type": "attr"
+            },
+            {
+              "name": "filename",
+              "type": "attr"
+            }
+          ]
+        },
+        {
+          "name": "birthday",
+          "attributePath": [
+            {
+              "name": "birthday",
+              "type": "attr"
+            }
+          ]
+        },
+        {
+          "name": "gender",
+          "attributePath": [
+            {
+              "name": "gender",
+              "type": "attr"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "relations": []
+}

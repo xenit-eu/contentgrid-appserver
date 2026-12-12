@@ -533,3 +533,54 @@ allow if {
 	input.request.path[2] == "invoice"
 	can_update_shipment == true
 }
+
+# HAL-FORMS item and relation capabilities. These mirror the endpoint permissions above, but they are scoped
+# to the entity of the incoming route and carry the action labels the appserver advertises as templates.
+hal_form_permissions contains "item:update" if {
+	input.request.path[0] == "persons"
+	can_update_person == true
+}
+hal_form_permissions contains "item:delete" if {
+	input.request.path[0] == "persons"
+	can_delete_person == true
+}
+hal_form_permissions contains "relation:add:invoices" if {
+	input.request.path[0] == "persons"
+	can_update_person == true
+}
+hal_form_permissions contains "relation:clear:invoices" if {
+	input.request.path[0] == "persons"
+	can_update_person == true
+}
+hal_form_permissions contains "relation:add:friends" if {
+	input.request.path[0] == "persons"
+	can_update_person == true
+}
+hal_form_permissions contains "relation:clear:friends" if {
+	input.request.path[0] == "persons"
+	can_update_person == true
+}
+hal_form_permissions contains "item:update" if {
+	input.request.path[0] == "invoices"
+	can_update_invoice == true
+}
+hal_form_permissions contains "item:delete" if {
+	input.request.path[0] == "invoices"
+	can_delete_invoice == true
+}
+hal_form_permissions contains "relation:add:shipments" if {
+	input.request.path[0] == "invoices"
+	can_update_invoice == true
+}
+hal_form_permissions contains "relation:clear:shipments" if {
+	input.request.path[0] == "invoices"
+	can_update_invoice == true
+}
+hal_form_permissions contains "item:update" if {
+	input.request.path[0] == "shipments"
+	can_update_shipment == true
+}
+hal_form_permissions contains "item:delete" if {
+	input.request.path[0] == "shipments"
+	can_delete_shipment == true
+}
