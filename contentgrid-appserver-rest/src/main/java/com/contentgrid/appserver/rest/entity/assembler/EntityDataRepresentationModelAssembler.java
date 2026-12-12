@@ -11,7 +11,6 @@ import com.contentgrid.appserver.domain.paging.cursor.EncodedCursorPagination;
 import com.contentgrid.appserver.domain.values.RelationIdentity;
 import com.contentgrid.appserver.rest.VersionConstraintArgumentResolver;
 import com.contentgrid.appserver.rest.entity.assembler.EntityDataRepresentationModelAssembler.EntityContext;
-import com.contentgrid.appserver.rest.hal.forms.HalFormsTemplate;
 import com.contentgrid.appserver.rest.hal.forms.HalFormsTemplateGenerator;
 import com.contentgrid.appserver.rest.hal.links.ContentGridLinkRelations;
 import com.contentgrid.appserver.rest.hal.links.EtagLink;
@@ -34,7 +33,6 @@ import org.springframework.hateoas.PagedModel;
 import org.springframework.hateoas.PagedModel.PageMetadata;
 import org.springframework.hateoas.server.RepresentationModelAssembler;
 import org.springframework.hateoas.server.core.EmbeddedWrapper;
-import org.springframework.http.HttpMethod;
 import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Component;
 import org.springframework.util.MultiValueMap;
@@ -50,6 +48,7 @@ public class EntityDataRepresentationModelAssembler implements RepresentationMod
     public EntityDataRepresentationModel toModel(@NonNull EntityInstance entityData, @NonNull EntityContext context) {
         Entity entity = context.application().getRequiredEntityByName(context.entityName());
         var id = entityData.getIdentity().getEntityId();
+        var templateActions = context.templateActions(entityData);
 
         var model = EntityDataRepresentationModel.from(entityData);
         var selfLink = context.linkFactoryProvider()
@@ -64,7 +63,7 @@ public class EntityDataRepresentationModelAssembler implements RepresentationMod
             if (relation.getSourceEndPoint().getLinkName() != null && relation.getSourceEndPoint().getPathSegment() != null) {
                 var relationIdentity = RelationIdentity.forRelation(entity.getName(), id, relation.getSourceEndPoint().getName());
                 model.add(context.linkFactoryProvider().toRelation(relationIdentity).orElseThrow().withRel(ContentGridLinkRelations.RELATION))
-                        .addTemplates(context.templateGenerator().generateRelationTemplates(relationIdentity));
+                        .addTemplates(context.templateGenerator().generateRelationTemplates(relationIdentity, templateActions));
             }
         }
         for (var content : entity.getContentAttributes()) {
@@ -95,8 +94,8 @@ public class EntityDataRepresentationModelAssembler implements RepresentationMod
             }
             model.add(link);
         }
-        return model.addTemplate(context.templateGenerator().generateUpdateTemplate(entity.getName(), entityData::hasContent))
-                .addTemplate(getDeleteTemplate());
+        return model.addTemplates(context.templateGenerator()
+                .generateItemTemplates(entity.getName(), entityData::hasContent, templateActions));
     }
 
     public CollectionModel<EntityDataRepresentationModel> toSlicedModel(ResultSlice slice, EntityContext context) {
@@ -133,7 +132,17 @@ public class EntityDataRepresentationModelAssembler implements RepresentationMod
     }
 
     public RepresentationModelAssembler<EntityInstance, EntityDataRepresentationModel> withContext(Application application, EntityName entityName, UserLocales userLocales, LinkFactoryProvider linkFactoryProvider) {
-        return withContext(application, entityName, userLocales, linkFactoryProvider, MultiValueMap.fromSingleValue(Map.of()), null);
+        return withContext(application, entityName, userLocales, linkFactoryProvider, MultiValueMap.fromSingleValue(Map.of()), null, false);
+    }
+
+    public RepresentationModelAssembler<EntityInstance, EntityDataRepresentationModel> withContext(
+            Application application,
+            EntityName entityName,
+            UserLocales userLocales,
+            LinkFactoryProvider linkFactoryProvider,
+            boolean restrictTemplates
+    ) {
+        return withContext(application, entityName, userLocales, linkFactoryProvider, MultiValueMap.fromSingleValue(Map.of()), null, restrictTemplates);
     }
 
     public RepresentationModelAssembler<EntityInstance, EntityDataRepresentationModel> withContext(
@@ -144,13 +153,26 @@ public class EntityDataRepresentationModelAssembler implements RepresentationMod
             MultiValueMap<String, String> params,
             EncodedCursorPagination pagination
     ) {
+        return withContext(application, entityName, userLocales, linkFactoryProvider, params, pagination, false);
+    }
+
+    public RepresentationModelAssembler<EntityInstance, EntityDataRepresentationModel> withContext(
+            Application application,
+            EntityName entityName,
+            UserLocales userLocales,
+            LinkFactoryProvider linkFactoryProvider,
+            MultiValueMap<String, String> params,
+            EncodedCursorPagination pagination,
+            boolean restrictTemplates
+    ) {
         return withContext(new EntityContext(
                 application,
                 entityName,
                 userLocales,
                 linkFactoryProvider,
                 params,
-                pagination
+                pagination,
+                restrictTemplates
         ));
     }
 
@@ -164,13 +186,6 @@ public class EntityDataRepresentationModelAssembler implements RepresentationMod
     private Link getEntityProfileLink(EntityContext context) {
         return context.linkFactoryProvider().toProfile(context.entityName())
                 .withRel(IanaLinkRelations.PROFILE);
-    }
-
-    private HalFormsTemplate getDeleteTemplate() {
-        return HalFormsTemplate.builder()
-                .key("delete")
-                .httpMethod(HttpMethod.DELETE)
-                .build();
     }
 
     private ItemCountPageMetadata getPageMetadata(ResultSlice slice) {
@@ -201,10 +216,17 @@ public class EntityDataRepresentationModelAssembler implements RepresentationMod
             UserLocales userLocales,
             LinkFactoryProvider linkFactoryProvider,
             MultiValueMap<String, String> params,
-            @With EncodedCursorPagination pagination
+            @With EncodedCursorPagination pagination,
+            boolean restrictTemplates
     ) {
         HalFormsTemplateGenerator templateGenerator() {
             return new HalFormsTemplateGenerator(application, userLocales, linkFactoryProvider);
+        }
+
+        ItemTemplateActions templateActions(EntityInstance entityData) {
+            return restrictTemplates
+                    ? ItemTemplateActions.restrictedTo(entityData.getAllowedTemplateActions())
+                    : ItemTemplateActions.unrestricted();
         }
     }
 

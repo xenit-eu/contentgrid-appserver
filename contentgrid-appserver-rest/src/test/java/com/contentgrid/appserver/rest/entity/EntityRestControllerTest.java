@@ -11,6 +11,13 @@ import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
 import static org.hamcrest.Matchers.startsWith;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -24,9 +31,23 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.contentgrid.appserver.application.model.i18n.UserLocales;
+import com.contentgrid.appserver.application.model.values.PathSegmentName;
+import com.contentgrid.appserver.domain.DatamodelApi;
+import com.contentgrid.appserver.domain.authorization.AuthorizationContext;
 import com.contentgrid.appserver.domain.data.DataEntry.FileDataEntry;
+import com.contentgrid.appserver.domain.data.EntityInstance;
+import com.contentgrid.appserver.domain.data.InvalidPropertyDataException;
+import com.contentgrid.appserver.domain.data.RequestInputData;
 import com.contentgrid.appserver.domain.data.type.DataType;
 import com.contentgrid.appserver.domain.data.type.TechnicalDataType;
+import com.contentgrid.appserver.domain.paging.ResultSlice;
+import com.contentgrid.appserver.domain.values.EntityId;
+import com.contentgrid.appserver.domain.values.EntityIdentity;
+import com.contentgrid.appserver.domain.values.version.VersionConstraint;
+import com.contentgrid.appserver.rest.VersionValidator;
+import com.contentgrid.appserver.rest.entity.assembler.EntityDataRepresentationModel;
+import com.contentgrid.appserver.rest.entity.assembler.EntityDataRepresentationModelAssembler;
 import com.contentgrid.appserver.rest.test.TestApplication;
 import com.contentgrid.appserver.query.engine.api.TableCreator;
 import com.contentgrid.appserver.rest.entity.EntityRestControllerTest.TestConfig;
@@ -34,6 +55,17 @@ import com.contentgrid.appserver.rest.test.ProblemDetailsMockMvcMatchers;
 import com.contentgrid.appserver.rest.test.WithMockJwt;
 import com.contentgrid.appserver.security.authority.GatewayAuthClaimNames;
 import com.contentgrid.appserver.security.authority.GatewayJwtAuthenticationDetailsConverter;
+import com.contentgrid.thunx.predicates.model.Scalar;
+import java.util.LinkedHashMap;
+import java.util.Optional;
+import org.springframework.core.convert.support.GenericConversionService;
+import org.springframework.hateoas.CollectionModel;
+import org.springframework.hateoas.Link;
+import org.springframework.hateoas.server.RepresentationModelAssembler;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.web.context.request.ServletWebRequest;
+import org.springframework.web.context.request.WebRequest;
+import org.mockito.ArgumentCaptor;
 import org.springframework.security.oauth2.core.oidc.StandardClaimNames;
 import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.json.JsonMapper;
@@ -2593,6 +2625,145 @@ class EntityRestControllerTest {
             // Verify entity deleted
             mockMvc.perform(get(url))
                     .andExpect(status().isNotFound());
+        }
+    }
+
+    /**
+     * Template permissions are only projected into the domain when the response is negotiated as HAL-FORMS:
+     * the projection is SQL work that only form rendering consumes.
+     */
+    @Nested
+    class TemplatePermissionNegotiation {
+
+        private final DatamodelApi datamodelApi = mock(DatamodelApi.class);
+        private final EntityDataRepresentationModelAssembler assembler = mock(
+                EntityDataRepresentationModelAssembler.class);
+        private final VersionValidator versionValidator = mock(VersionValidator.class);
+        private final EntityRestController controller = new EntityRestController(datamodelApi,
+                new GenericConversionService(), assembler, versionValidator);
+
+        private final EntityIdentity identity = EntityIdentity.forEntity(INVOICE.getName(),
+                EntityId.of(UUID.randomUUID()));
+        private final EntityInstance invoice = mock(EntityInstance.class);
+        private final AuthorizationContext restricted = new AuthorizationContext(Scalar.of(true), null, true,
+                Map.of("item:update", Scalar.of(true), "relation:clear:products", Scalar.of(true)));
+
+        @SuppressWarnings("unchecked")
+        private final RepresentationModelAssembler<EntityInstance, EntityDataRepresentationModel> modelAssembler = mock(
+                RepresentationModelAssembler.class);
+        @SuppressWarnings("unchecked")
+        private final RepresentationModelAssembler<EntityInstance, EntityDataRepresentationModel> collectionAssembler = mock(
+                RepresentationModelAssembler.class);
+
+        @BeforeEach
+        void setUpMocks() throws InvalidPropertyDataException {
+            when(invoice.getIdentity()).thenReturn(identity);
+            when(invoice.getData()).thenReturn(new LinkedHashMap<>());
+            var model = EntityDataRepresentationModel.from(invoice)
+                    .add(Link.of("http://localhost/invoices/" + identity.getEntityId()).withSelfRel());
+
+            doReturn(Optional.of(invoice)).when(datamodelApi).findById(any(), any(), any());
+            when(datamodelApi.create(any(), any(), any(), any())).thenReturn(invoice);
+            when(assembler.withContext(any(), any(), any(), any(), anyBoolean())).thenReturn(modelAssembler);
+            when(assembler.withContext(any(), any(), any(), any(), any(), any(), anyBoolean()))
+                    .thenReturn(collectionAssembler);
+            when(modelAssembler.toModel(any())).thenReturn(model);
+            when(modelAssembler.toCollectionModel(any())).thenReturn(mock(CollectionModel.class));
+            when(versionValidator.calculateETag(any())).thenReturn("\"version\"");
+        }
+
+        @ParameterizedTest(name = "Accept: {0} -> HAL-FORMS: {1}")
+        @CsvSource(delimiter = '|', value = {
+                "application/prs.hal-forms+json | true",
+                "application/hal+json | false",
+                "application/json | false",
+                "application/* | false",
+                "*/* | false",
+                "application/hal+json, application/prs.hal-forms+json;q=0.5 | false",
+                "application/prs.hal-forms+json;q=0.5, application/hal+json;q=1.0 | false",
+                "application/prs.hal-forms+json, application/hal+json | true",
+        })
+        void templateProjectionsFollowTheNegotiatedRepresentation(String accept, boolean halForms) {
+            controller.getEntity(APPLICATION, PathSegmentName.of("invoices"), identity.getEntityId(),
+                    VersionConstraint.ANY, webRequest(accept), restricted, UserLocales.defaults(), null);
+
+            var captor = ArgumentCaptor.forClass(AuthorizationContext.class);
+            verify(datamodelApi).findById(any(), any(), captor.capture());
+            assertThat(captor.getValue().templatePredicates())
+                    .isEqualTo(halForms ? restricted.templatePredicates() : Map.of());
+        }
+
+        @Test
+        void requestsWithoutAcceptHeaderDoNotProjectTemplates() {
+            controller.getEntity(APPLICATION, PathSegmentName.of("invoices"), identity.getEntityId(),
+                    VersionConstraint.ANY, webRequest(null), restricted, UserLocales.defaults(), null);
+
+            var captor = ArgumentCaptor.forClass(AuthorizationContext.class);
+            verify(datamodelApi).findById(any(), any(), captor.capture());
+            assertThat(captor.getValue().templatePredicates()).isEmpty();
+        }
+
+        @Test
+        void restrictedContextIsThreadedIntoTheItemAssembler() {
+            controller.getEntity(APPLICATION, PathSegmentName.of("invoices"), identity.getEntityId(),
+                    VersionConstraint.ANY, webRequest(MediaTypes.HAL_FORMS_JSON_VALUE), restricted,
+                    UserLocales.defaults(), null);
+
+            verify(assembler).withContext(any(), any(), any(), any(), eq(true));
+        }
+
+        @Test
+        void unrestrictedContextStaysUnrestricted() {
+            controller.getEntity(APPLICATION, PathSegmentName.of("invoices"), identity.getEntityId(),
+                    VersionConstraint.ANY, webRequest(MediaTypes.HAL_FORMS_JSON_VALUE), AuthorizationContext.allowAll(),
+                    UserLocales.defaults(), null);
+
+            verify(assembler).withContext(any(), any(), any(), any(), eq(false));
+            var captor = ArgumentCaptor.forClass(AuthorizationContext.class);
+            verify(datamodelApi).findById(any(), any(), captor.capture());
+            assertThat(captor.getValue().templatePredicates()).isEmpty();
+        }
+
+        @Test
+        void restrictedContextIsThreadedIntoTheCollectionAssembler() {
+            when(datamodelApi.findAll(any(), any(), any(), any(), any())).thenReturn(mock(ResultSlice.class));
+
+            controller.listEntity(APPLICATION, PathSegmentName.of("invoices"), restricted,
+                    webRequest(MediaTypes.HAL_FORMS_JSON_VALUE), new LinkedMultiValueMap<>(), null,
+                    UserLocales.defaults(), null);
+
+            verify(assembler).withContext(any(), any(), any(), any(), any(), any(), eq(true));
+            var captor = ArgumentCaptor.forClass(AuthorizationContext.class);
+            verify(datamodelApi).findAll(any(), any(), any(), any(), captor.capture());
+            assertThat(captor.getValue().templatePredicates()).isEqualTo(restricted.templatePredicates());
+        }
+
+        @Test
+        void createResponseOnlyProjectsTemplatesForHalForms() throws Exception {
+            controller.createEntity(APPLICATION, PathSegmentName.of("invoices"), mock(RequestInputData.class),
+                    restricted, webRequest(MediaType.APPLICATION_JSON_VALUE), UserLocales.defaults(), null);
+
+            var captor = ArgumentCaptor.forClass(AuthorizationContext.class);
+            verify(datamodelApi).create(any(), any(), any(), captor.capture());
+            assertThat(captor.getValue().templatePredicates()).isEmpty();
+        }
+
+        @Test
+        void createResponseKeepsVerifiedTemplatesForHalForms() throws Exception {
+            controller.createEntity(APPLICATION, PathSegmentName.of("invoices"), mock(RequestInputData.class),
+                    restricted, webRequest(MediaTypes.HAL_FORMS_JSON_VALUE), UserLocales.defaults(), null);
+
+            var captor = ArgumentCaptor.forClass(AuthorizationContext.class);
+            verify(datamodelApi).create(any(), any(), any(), captor.capture());
+            assertThat(captor.getValue().templatePredicates()).isEqualTo(restricted.templatePredicates());
+        }
+
+        private static WebRequest webRequest(String accept) {
+            var request = new MockHttpServletRequest();
+            if (accept != null) {
+                request.addHeader(HttpHeaders.ACCEPT, accept);
+            }
+            return new ServletWebRequest(request);
         }
     }
 

@@ -30,6 +30,7 @@ import com.contentgrid.appserver.application.model.values.EntityName;
 import com.contentgrid.appserver.domain.values.RelationIdentity;
 import com.contentgrid.appserver.query.engine.api.data.SortData.Direction;
 import com.contentgrid.appserver.rest.EncodedCursorPaginationHandlerMethodArgumentResolver;
+import com.contentgrid.appserver.rest.entity.assembler.ItemTemplateActions;
 import com.contentgrid.appserver.rest.hal.links.factory.LinkFactoryProvider;
 import com.contentgrid.appserver.rest.hal.links.factory.LinkFactoryProvider.CollectionParameters;
 import java.text.MessageFormat;
@@ -94,6 +95,28 @@ public class HalFormsTemplateGenerator {
                 .build();
     }
 
+    /**
+     * The item templates the permitted actions allow: the update template, the delete template, or both.
+     */
+    public List<HalFormsTemplate> generateItemTemplates(EntityName entityName, ContentPresence contentPresence,
+            ItemTemplateActions templateActions) {
+        var templates = new ArrayList<HalFormsTemplate>(2);
+        if (templateActions.itemUpdate()) {
+            templates.add(generateUpdateTemplate(entityName, contentPresence));
+        }
+        if (templateActions.itemDelete()) {
+            templates.add(generateDeleteTemplate());
+        }
+        return templates;
+    }
+
+    public HalFormsTemplate generateDeleteTemplate() {
+        return HalFormsTemplate.builder()
+                .key("delete")
+                .httpMethod(HttpMethod.DELETE)
+                .build();
+    }
+
     public HalFormsTemplate generateSearchTemplate(EntityName entityName) {
         var entity = application.getRequiredEntityByName(entityName);
         var body = BodyObjectMapper.forSearch(application, userLocales, entityName);
@@ -109,6 +132,15 @@ public class HalFormsTemplateGenerator {
     }
 
     public List<HalFormsTemplate> generateRelationTemplates(RelationIdentity relationIdentity) {
+        return generateRelationTemplates(relationIdentity, ItemTemplateActions.unrestricted());
+    }
+
+    /**
+     * The relation templates the permitted actions allow. Each add/set and clear decision is independent; a relation
+     * that is required on either side still has no clear template, because clearing it would violate a constraint.
+     */
+    public List<HalFormsTemplate> generateRelationTemplates(RelationIdentity relationIdentity,
+            ItemTemplateActions templateActions) {
 
         var relation = application.getRequiredRelationForEntity(relationIdentity.getEntityName(), relationIdentity.getRelationName());
 
@@ -117,27 +149,33 @@ public class HalFormsTemplateGenerator {
             return List.of();
         }
 
+        var sourcePathSegment = relation.getSourceEndPoint().getPathSegment();
         var relationLink = linkFactoryProvider.toRelation(relationIdentity).orElseThrow().toUri().toString();
 
         var result = new ArrayList<HalFormsTemplate>();
         if (relation instanceof OneToManyRelation || relation instanceof ManyToManyRelation) {
-            result.add(HalFormsTemplate.builder()
-                    .key("add-" + relation.getSourceEndPoint().getLinkName())
-                    .httpMethod(HttpMethod.POST)
-                    .target(relationLink)
-                    .contentType("text/uri-list")
-                    .property(maybeProperty.get())
-                    .build());
+            if (templateActions.relationAdd(sourcePathSegment)) {
+                result.add(HalFormsTemplate.builder()
+                        .key("add-" + relation.getSourceEndPoint().getLinkName())
+                        .httpMethod(HttpMethod.POST)
+                        .target(relationLink)
+                        .contentType("text/uri-list")
+                        .property(maybeProperty.get())
+                        .build());
+            }
         } else {
-            result.add(HalFormsTemplate.builder()
-                    .key("set-" + relation.getSourceEndPoint().getLinkName())
-                    .httpMethod(HttpMethod.PUT)
-                    .target(relationLink)
-                    .contentType("text/uri-list")
-                    .property(maybeProperty.get())
-                    .build());
+            if (templateActions.relationSet(sourcePathSegment)) {
+                result.add(HalFormsTemplate.builder()
+                        .key("set-" + relation.getSourceEndPoint().getLinkName())
+                        .httpMethod(HttpMethod.PUT)
+                        .target(relationLink)
+                        .contentType("text/uri-list")
+                        .property(maybeProperty.get())
+                        .build());
+            }
         }
-        if (!relation.getSourceEndPoint().isRequired() && !relation.getTargetEndPoint().isRequired()) {
+        if (!relation.getSourceEndPoint().isRequired() && !relation.getTargetEndPoint().isRequired()
+                && templateActions.relationClear(sourcePathSegment)) {
             // A relation that is required on any side can't be cleared, because it would give a constraint violation error
             result.add(HalFormsTemplate.builder()
                     .key("clear-" + relation.getSourceEndPoint().getLinkName())

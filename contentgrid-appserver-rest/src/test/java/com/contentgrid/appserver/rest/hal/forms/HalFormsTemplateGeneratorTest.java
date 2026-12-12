@@ -26,7 +26,10 @@ import com.contentgrid.appserver.application.model.values.TableName;
 import com.contentgrid.appserver.domain.values.EntityId;
 import com.contentgrid.appserver.domain.values.RelationIdentity;
 import com.contentgrid.appserver.rest.EncodedCursorPaginationHandlerMethodArgumentResolver;
+import com.contentgrid.appserver.rest.entity.assembler.ItemTemplateActions;
 import com.contentgrid.appserver.rest.hal.links.factory.LinkFactoryProvider;
+import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.hateoas.mediatype.hal.forms.HalFormsOptions;
@@ -936,5 +939,59 @@ class HalFormsTemplateGeneratorTest {
         var templates = generator.generateContentTemplates(ModelTestFixtures.INVOICE, ModelTestFixtures.INVOICE_CONTENT);
 
         assertThat(templates).isEmpty();
+    }
+
+    @Test
+    void generateItemTemplatesFollowsThePermittedActions() {
+        assertThat(keys(generator.generateItemTemplates(ModelTestFixtures.INVOICE.getName(), ContentPresence.ALWAYS,
+                ItemTemplateActions.restrictedTo(Set.of("item:update")))))
+                .containsExactly("default");
+        assertThat(keys(generator.generateItemTemplates(ModelTestFixtures.INVOICE.getName(), ContentPresence.ALWAYS,
+                ItemTemplateActions.restrictedTo(Set.of("item:delete")))))
+                .containsExactly("delete");
+        assertThat(generator.generateItemTemplates(ModelTestFixtures.INVOICE.getName(), ContentPresence.ALWAYS,
+                ItemTemplateActions.restrictedTo(Set.of())))
+                .isEmpty();
+        assertThat(keys(generator.generateItemTemplates(ModelTestFixtures.INVOICE.getName(), ContentPresence.ALWAYS,
+                ItemTemplateActions.unrestricted())))
+                .containsExactly("default", "delete");
+    }
+
+    @Test
+    void generateRelationTemplatesGatesAddAndClearIndependently() {
+        var identity = RelationIdentity.forRelation(
+                ModelTestFixtures.INVOICE.getName(),
+                ENTITY_ID,
+                ModelTestFixtures.INVOICE_PRODUCTS.getSourceEndPoint().getName()
+        );
+
+        assertThat(keys(generator.generateRelationTemplates(identity,
+                ItemTemplateActions.restrictedTo(Set.of("relation:add:products")))))
+                .containsExactly("add-products");
+        assertThat(keys(generator.generateRelationTemplates(identity,
+                ItemTemplateActions.restrictedTo(Set.of("relation:clear:products")))))
+                .containsExactly("clear-products");
+        assertThat(generator.generateRelationTemplates(identity, ItemTemplateActions.restrictedTo(Set.of())))
+                .isEmpty();
+    }
+
+    @Test
+    void generateRelationTemplatesKeepsRequiredRelationsWhenOnlyClearIsPermitted() {
+        var identity = RelationIdentity.forRelation(
+                ModelTestFixtures.INVOICE.getName(),
+                ENTITY_ID,
+                ModelTestFixtures.INVOICE_CUSTOMER.getSourceEndPoint().getName()
+        );
+
+        assertThat(keys(generator.generateRelationTemplates(identity,
+                ItemTemplateActions.restrictedTo(Set.of("relation:clear:customer", "relation:set:customer")))))
+                .containsExactly("set-customer");
+        assertThat(generator.generateRelationTemplates(identity,
+                ItemTemplateActions.restrictedTo(Set.of("relation:clear:customer"))))
+                .isEmpty();
+    }
+
+    private static List<String> keys(List<HalFormsTemplate> templates) {
+        return templates.stream().map(HalFormsTemplate::getKey).toList();
     }
 }

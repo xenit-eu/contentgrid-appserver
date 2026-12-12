@@ -22,9 +22,11 @@ import com.contentgrid.appserver.rest.data.ConversionServiceRequestInputData;
 import com.contentgrid.appserver.rest.data.DataTypeExceptionSpecifyingRequestInputData;
 import com.contentgrid.appserver.rest.data.MultipartRequestInputData;
 import com.contentgrid.appserver.rest.data.conversion.StringDataEntryToRelationDataEntryConverter;
+import com.contentgrid.appserver.rest.hal.forms.HalFormsNegotiation;
 import com.contentgrid.appserver.rest.hal.links.factory.LinkFactoryProvider;
 import com.contentgrid.appserver.rest.mapping.SpecializedOnEntity;
 import java.util.HashMap;
+import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.propertyeditors.StringArrayPropertyEditor;
 import org.springframework.core.convert.ConversionService;
@@ -63,6 +65,20 @@ public class EntityRestController {
                 .orElseThrow(() -> new EntityDefinitionNotFoundException(entityName.getValue()));
     }
 
+    /**
+     * Template permissions are only projected into the domain when the response is rendered as HAL-FORMS; the
+     * projection is SQL work that only form rendering consumes. The restriction itself is kept, so a response that
+     * still turns out to be HAL-FORMS fails closed instead of advertising unverified forms.
+     */
+    private static AuthorizationContext withTemplateProjections(AuthorizationContext authorizationContext,
+            WebRequest webRequest) {
+        if (HalFormsNegotiation.isHalForms(webRequest)) {
+            return authorizationContext;
+        }
+        return new AuthorizationContext(authorizationContext.predicate(), authorizationContext.user(),
+                authorizationContext.restrictTemplates(), Map.of());
+    }
+
     // Workaround for https://github.com/spring-projects/spring-framework/issues/23820
     // We need this so you can have a single ?sort=foo,asc parameter without it splitting on the comma
     @InitBinder
@@ -75,6 +91,7 @@ public class EntityRestController {
             Application application,
             @PathVariable PathSegmentName entityName,
             AuthorizationContext authorizationContext,
+            WebRequest webRequest,
             @RequestParam MultiValueMap<String, String> params,
             EncodedCursorPagination pagination,
             UserLocales userLocales,
@@ -88,9 +105,10 @@ public class EntityRestController {
 
         var entity = getEntityOrThrow(application, entityName);
         var results = datamodelApi.findAll(application, entity, paramsWithoutPaging, pagination,
-                authorizationContext);
+                withTemplateProjections(authorizationContext, webRequest));
 
-        return assembler.withContext(application, entity.getName(), userLocales, linkFactoryProvider, paramsWithoutPaging, pagination)
+        return assembler.withContext(application, entity.getName(), userLocales, linkFactoryProvider,
+                        paramsWithoutPaging, pagination, authorizationContext.restrictTemplates())
                 .toCollectionModel(results);
     }
 
@@ -110,7 +128,7 @@ public class EntityRestController {
         var result = datamodelApi.findById(
                         application,
                         EntityRequest.forEntity(entity.getName(), id),
-                        authorizationContext
+                        withTemplateProjections(authorizationContext, webRequest)
                 )
                 .orElseThrow(() -> new EntityIdNotFoundException(entity.getName(), id));
 
@@ -120,7 +138,8 @@ public class EntityRestController {
 
         return ResponseEntity.ok()
                 .eTag(versionValidator.calculateETag(result.getIdentity().getVersion()))
-                .body(assembler.withContext(application, entity.getName(), userLocales, linkFactoryProvider).toModel(result));
+                .body(assembler.withContext(application, entity.getName(), userLocales, linkFactoryProvider,
+                        authorizationContext.restrictTemplates()).toModel(result));
     }
 
     @PostMapping("/{entityName}")
@@ -129,6 +148,7 @@ public class EntityRestController {
             @PathVariable PathSegmentName entityName,
             @RequestBody RequestInputData data,
             AuthorizationContext authorizationContext,
+            WebRequest webRequest,
             UserLocales userLocales,
             LinkFactoryProvider linkFactoryProvider
     ) throws InvalidPropertyDataException {
@@ -141,10 +161,11 @@ public class EntityRestController {
                 application,
                 entity.getName(),
                 new ConversionServiceRequestInputData(data, conversionService),
-                authorizationContext
+                withTemplateProjections(authorizationContext, webRequest)
         );
 
-        var model = assembler.withContext(application, entity.getName(), userLocales, linkFactoryProvider).toModel(result);
+        var model = assembler.withContext(application, entity.getName(), userLocales, linkFactoryProvider,
+                authorizationContext.restrictTemplates()).toModel(result);
         return ResponseEntity
                 .created(model.getRequiredLink(IanaLinkRelations.SELF).toUri())
                 .eTag(versionValidator.calculateETag(result.getIdentity().getVersion()))
@@ -164,7 +185,7 @@ public class EntityRestController {
                 MultipartRequestInputData.fromRequest(request),
                 conversionService
         );
-        return createEntity(application, entityName, new DataTypeExceptionSpecifyingRequestInputData(inputData), authorizationContext, userLocales, linkFactoryProvider);
+        return createEntity(application, entityName, new DataTypeExceptionSpecifyingRequestInputData(inputData), authorizationContext, request, userLocales, linkFactoryProvider);
     }
 
     @PutMapping("/{entityName}/{id}")

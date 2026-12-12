@@ -114,6 +114,7 @@ public class LinkFactoryProvider {
                         application,
                         entity.getPathSegment(),
                         null,
+                        null,
                         parameters.searchParams,
                         parameters.cursor,
                         userLocales,
