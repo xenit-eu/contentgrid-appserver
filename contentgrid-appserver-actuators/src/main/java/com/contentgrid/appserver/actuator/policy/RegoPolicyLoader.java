@@ -34,8 +34,14 @@ class RegoPolicyLoader {
             throw new FileNotFoundException(
                     "rego file at " + PATH + " in " + blueprintArtifact.getReference() + " is not present");
         }
-        return PROPERTY_PLACEHOLDER_HELPER.replacePlaceholders(readContents(maybeBlueprintArtifactItem.get()),
-                new PolicyVariables(policyPackage));
+        return resolvePlaceholders(readContents(maybeBlueprintArtifactItem.get()), policyPackage);
+    }
+
+    /**
+     * Resolves the placeholders of a rego module to the policy package it is bundled with.
+     */
+    static String resolvePlaceholders(String rego, String policyPackage) {
+        return PROPERTY_PLACEHOLDER_HELPER.replacePlaceholders(rego, new PolicyVariables(policyPackage));
     }
 
     private String readContents(BlueprintArtifactItem blueprintArtifactItem)

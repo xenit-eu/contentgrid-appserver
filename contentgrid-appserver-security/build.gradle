@@ -8,6 +8,7 @@ dependencies {
     api project(':contentgrid-appserver-domain-spi')
 
     implementation 'com.contentgrid.thunx:thunx-pdp-opa'
+    implementation 'com.contentgrid.thunx:thunx-visitor-reducer'
 
     implementation 'org.springframework.boot:spring-boot'
     implementation 'org.springframework.security:spring-security-core'
@@ -18,6 +19,7 @@ dependencies {
     implementation 'jakarta.servlet:jakarta.servlet-api'
 
     implementation 'com.fasterxml.jackson.core:jackson-annotations'
+    implementation 'com.fasterxml.jackson.core:jackson-databind'
 
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
 }

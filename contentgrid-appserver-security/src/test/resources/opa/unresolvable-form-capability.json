@@ -1,0 +1,166 @@
+{
+  "result": {
+    "queries": [
+      [
+        {
+          "index": 0,
+          "terms": [
+            {
+              "type": "ref",
+              "value": [
+                {
+                  "type": "var",
+                  "value": "lte"
+                }
+              ]
+            },
+            {
+              "type": "ref",
+              "value": [
+                {
+                  "type": "var",
+                  "value": "input"
+                },
+                {
+                  "type": "string",
+                  "value": "entity"
+                },
+                {
+                  "type": "string",
+                  "value": "total_spend"
+                }
+              ]
+            },
+            {
+              "type": "number",
+              "value": 500
+            }
+          ]
+        },
+        {
+          "index": 1,
+          "terms": [
+            {
+              "type": "ref",
+              "value": [
+                {
+                  "type": "var",
+                  "value": "eq"
+                }
+              ]
+            },
+            {
+              "type": "var",
+              "value": "decision"
+            },
+            {
+              "type": "string",
+              "value": "request"
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "index": 0,
+          "terms": [
+            {
+              "type": "ref",
+              "value": [
+                {
+                  "type": "var",
+                  "value": "eq"
+                }
+              ]
+            },
+            {
+              "type": "var",
+              "value": "decision"
+            },
+            {
+              "type": "array",
+              "value": [
+                {
+                  "type": "string",
+                  "value": "form"
+                },
+                {
+                  "type": "string",
+                  "value": "item:delete"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "index": 0,
+          "terms": [
+            {
+              "type": "ref",
+              "value": [
+                {
+                  "type": "var",
+                  "value": "startswith"
+                }
+              ]
+            },
+            {
+              "type": "ref",
+              "value": [
+                {
+                  "type": "var",
+                  "value": "input"
+                },
+                {
+                  "type": "string",
+                  "value": "entity"
+                },
+                {
+                  "type": "string",
+                  "value": "vat"
+                }
+              ]
+            },
+            {
+              "type": "string",
+              "value": "BE"
+            }
+          ]
+        },
+        {
+          "index": 1,
+          "terms": [
+            {
+              "type": "ref",
+              "value": [
+                {
+                  "type": "var",
+                  "value": "eq"
+                }
+              ]
+            },
+            {
+              "type": "var",
+              "value": "decision"
+            },
+            {
+              "type": "array",
+              "value": [
+                {
+                  "type": "string",
+                  "value": "form"
+                },
+                {
+                  "type": "string",
+                  "value": "item:update"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    ]
+  }
+}

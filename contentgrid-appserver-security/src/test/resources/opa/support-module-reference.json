@@ -1,0 +1,135 @@
+{
+  "result": {
+    "queries": [
+      [
+        {
+          "index": 0,
+          "terms": [
+            {
+              "type": "ref",
+              "value": [
+                {
+                  "type": "var",
+                  "value": "eq"
+                }
+              ]
+            },
+            {
+              "type": "var",
+              "value": "decision"
+            },
+            {
+              "type": "string",
+              "value": "request"
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "index": 0,
+          "terms": [
+            {
+              "type": "ref",
+              "value": [
+                {
+                  "type": "var",
+                  "value": "data"
+                },
+                {
+                  "type": "string",
+                  "value": "partial"
+                },
+                {
+                  "type": "string",
+                  "value": "support_item_update"
+                }
+              ]
+            },
+            {
+              "type": "ref",
+              "value": [
+                {
+                  "type": "var",
+                  "value": "input"
+                },
+                {
+                  "type": "string",
+                  "value": "entity"
+                },
+                {
+                  "type": "string",
+                  "value": "tenant_id"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "index": 1,
+          "terms": [
+            {
+              "type": "ref",
+              "value": [
+                {
+                  "type": "var",
+                  "value": "eq"
+                }
+              ]
+            },
+            {
+              "type": "var",
+              "value": "decision"
+            },
+            {
+              "type": "array",
+              "value": [
+                {
+                  "type": "string",
+                  "value": "form"
+                },
+                {
+                  "type": "string",
+                  "value": "item:update"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "index": 0,
+          "terms": [
+            {
+              "type": "ref",
+              "value": [
+                {
+                  "type": "var",
+                  "value": "eq"
+                }
+              ]
+            },
+            {
+              "type": "var",
+              "value": "decision"
+            },
+            {
+              "type": "array",
+              "value": [
+                {
+                  "type": "string",
+                  "value": "form"
+                },
+                {
+                  "type": "string",
+                  "value": "relation:add:contacts"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    ]
+  }
+}

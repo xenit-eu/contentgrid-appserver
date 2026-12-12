@@ -1,0 +1,327 @@
+{
+  "result": {
+    "queries": [
+      [
+        {
+          "index": 0,
+          "terms": [
+            {
+              "type": "ref",
+              "value": [
+                {
+                  "type": "var",
+                  "value": "lte"
+                }
+              ]
+            },
+            {
+              "type": "ref",
+              "value": [
+                {
+                  "type": "var",
+                  "value": "input"
+                },
+                {
+                  "type": "string",
+                  "value": "entity"
+                },
+                {
+                  "type": "string",
+                  "value": "total_spend"
+                }
+              ]
+            },
+            {
+              "type": "number",
+              "value": 500
+            }
+          ]
+        },
+        {
+          "index": 1,
+          "terms": [
+            {
+              "type": "ref",
+              "value": [
+                {
+                  "type": "var",
+                  "value": "eq"
+                }
+              ]
+            },
+            {
+              "type": "var",
+              "value": "decision"
+            },
+            {
+              "type": "string",
+              "value": "request"
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "index": 0,
+          "terms": [
+            {
+              "type": "ref",
+              "value": [
+                {
+                  "type": "var",
+                  "value": "eq"
+                }
+              ]
+            },
+            {
+              "type": "var",
+              "value": "__local5__4"
+            },
+            {
+              "type": "ref",
+              "value": [
+                {
+                  "type": "var",
+                  "value": "input"
+                },
+                {
+                  "type": "string",
+                  "value": "entity"
+                },
+                {
+                  "type": "string",
+                  "value": "total_spend"
+                }
+              ]
+            }
+          ],
+          "with": [
+            {
+              "target": {
+                "type": "ref",
+                "value": [
+                  {
+                    "type": "var",
+                    "value": "input"
+                  },
+                  {
+                    "type": "string",
+                    "value": "entity"
+                  },
+                  {
+                    "type": "string",
+                    "value": "total_spend"
+                  }
+                ]
+              },
+              "value": {
+                "type": "number",
+                "value": 0
+              }
+            }
+          ]
+        },
+        {
+          "index": 1,
+          "terms": [
+            {
+              "type": "ref",
+              "value": [
+                {
+                  "type": "var",
+                  "value": "lt"
+                }
+              ]
+            },
+            {
+              "type": "var",
+              "value": "__local5__4"
+            },
+            {
+              "type": "number",
+              "value": 1000
+            }
+          ],
+          "with": [
+            {
+              "target": {
+                "type": "ref",
+                "value": [
+                  {
+                    "type": "var",
+                    "value": "input"
+                  },
+                  {
+                    "type": "string",
+                    "value": "entity"
+                  },
+                  {
+                    "type": "string",
+                    "value": "total_spend"
+                  }
+                ]
+              },
+              "value": {
+                "type": "number",
+                "value": 0
+              }
+            }
+          ]
+        },
+        {
+          "index": 2,
+          "terms": [
+            {
+              "type": "ref",
+              "value": [
+                {
+                  "type": "var",
+                  "value": "eq"
+                }
+              ]
+            },
+            {
+              "type": "var",
+              "value": "decision"
+            },
+            {
+              "type": "array",
+              "value": [
+                {
+                  "type": "string",
+                  "value": "form"
+                },
+                {
+                  "type": "string",
+                  "value": "item:purge"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "index": 0,
+          "negated": true,
+          "terms": {
+            "type": "ref",
+            "value": [
+              {
+                "type": "var",
+                "value": "input"
+              },
+              {
+                "type": "string",
+                "value": "entity"
+              },
+              {
+                "type": "string",
+                "value": "locked"
+              }
+            ]
+          }
+        },
+        {
+          "index": 1,
+          "terms": [
+            {
+              "type": "ref",
+              "value": [
+                {
+                  "type": "var",
+                  "value": "eq"
+                }
+              ]
+            },
+            {
+              "type": "var",
+              "value": "decision"
+            },
+            {
+              "type": "array",
+              "value": [
+                {
+                  "type": "string",
+                  "value": "form"
+                },
+                {
+                  "type": "string",
+                  "value": "item:delete"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "index": 0,
+          "terms": [
+            {
+              "type": "ref",
+              "value": [
+                {
+                  "type": "var",
+                  "value": "lt"
+                }
+              ]
+            },
+            {
+              "type": "ref",
+              "value": [
+                {
+                  "type": "var",
+                  "value": "input"
+                },
+                {
+                  "type": "string",
+                  "value": "entity"
+                },
+                {
+                  "type": "string",
+                  "value": "total_spend"
+                }
+              ]
+            },
+            {
+              "type": "number",
+              "value": 100
+            }
+          ]
+        },
+        {
+          "index": 1,
+          "terms": [
+            {
+              "type": "ref",
+              "value": [
+                {
+                  "type": "var",
+                  "value": "eq"
+                }
+              ]
+            },
+            {
+              "type": "var",
+              "value": "decision"
+            },
+            {
+              "type": "array",
+              "value": [
+                {
+                  "type": "string",
+                  "value": "form"
+                },
+                {
+                  "type": "string",
+                  "value": "item:update"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    ]
+  }
+}
