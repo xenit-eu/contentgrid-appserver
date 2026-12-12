@@ -4,10 +4,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.contentgrid.appserver.domain.values.version.Version;
+import com.contentgrid.appserver.rest.hal.forms.HalFormsEntityTag;
+import java.util.Set;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.http.ETag;
 import org.springframework.http.HttpHeaders;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 import org.springframework.web.context.request.ServletWebRequest;
@@ -16,6 +21,8 @@ import org.springframework.web.server.ResponseStatusException;
 class VersionConstraintArgumentResolverTest {
 
     private static final VersionConstraintArgumentResolver RESOLVER = new VersionConstraintArgumentResolver();
+
+    private static final ETag HAL_FORMS_TAG = HalFormsEntityTag.create("abc", Set.of("default", "add-members"));
 
     public static Stream<Arguments> versions() {
         return Stream.of(
@@ -143,5 +150,84 @@ class VersionConstraintArgumentResolverTest {
 
         assertThat(versionConstraint).isNotNull();
         assertThat(versionConstraint.isSatisfiedBy(version)).isEqualTo(shouldMatch);
+    }
+
+    public static Stream<Arguments> halFormsRepresentationTags() {
+        return Stream.of(
+                // The representation tag carries the version, so a write can use the tag it read as If-Match
+                Arguments.of(HAL_FORMS_TAG.toString(), Version.exactly("abc"), true),
+                Arguments.of(HAL_FORMS_TAG.toString(), Version.exactly("def"), false),
+                Arguments.of(HAL_FORMS_TAG.toString(), Version.unspecified(), false),
+                Arguments.of(HAL_FORMS_TAG.toString(), Version.nonExisting(), false)
+        );
+    }
+
+    @ParameterizedTest
+    @MethodSource("halFormsRepresentationTags")
+    void ifMatchHalFormsRepresentationTag(String headerValue, Version version, boolean shouldMatch) {
+        var request = createRequest("If-Match", headerValue);
+
+        var versionConstraint = RESOLVER.resolveArgument(null, null, request, null);
+
+        assertThat(versionConstraint).isNotNull();
+        assertThat(versionConstraint.isSatisfiedBy(version)).isEqualTo(shouldMatch);
+    }
+
+    @Test
+    void ifMatchWeakHalFormsRepresentationTag() {
+        // If-Match requires a strong validator, so a weak variant of the representation tag never matches
+        var request = createRequest("If-Match", "W/" + HAL_FORMS_TAG);
+
+        var versionConstraint = RESOLVER.resolveArgument(null, null, request, null);
+
+        assertThat(versionConstraint).isNotNull();
+        assertThat(versionConstraint.isSatisfiedBy(Version.exactly("abc"))).isFalse();
+    }
+
+    public static Stream<Arguments> halFormsRepresentationTagsInIfNoneMatch() {
+        return Stream.of(
+                // A representation tag describes the rendered forms, not a row version, so it never forbids one:
+                // whether it still matches the current representation is decided against the representation tag.
+                Arguments.of(HAL_FORMS_TAG.toString(), Version.exactly("abc")),
+                Arguments.of(HAL_FORMS_TAG.toString(), Version.exactly("def")),
+                Arguments.of(HAL_FORMS_TAG.toString(), Version.unspecified()),
+                Arguments.of("W/" + HAL_FORMS_TAG, Version.exactly("abc"))
+        );
+    }
+
+    @ParameterizedTest
+    @MethodSource("halFormsRepresentationTagsInIfNoneMatch")
+    void ifNoneMatchHalFormsRepresentationTag(String headerValue, Version version) {
+        var request = createRequest("If-None-Match", headerValue);
+
+        var versionConstraint = RESOLVER.resolveArgument(null, null, request, null);
+
+        assertThat(versionConstraint).isNotNull();
+        assertThat(versionConstraint.isSatisfiedBy(version)).isTrue();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            // no digest segment
+            "\"cg-hf1.YWJj\"",
+            // digest is not a base64url encoded SHA-256
+            "\"cg-hf1.YWJj.not-a-digest\"",
+            // version segment is not base64url
+            "\"cg-hf1.***.***\""
+    })
+    void malformedHalFormsRepresentationTag(String headerValue) {
+        var ifMatchRequest = createRequest("If-Match", headerValue);
+
+        var ifMatch = RESOLVER.resolveArgument(null, null, ifMatchRequest, null);
+
+        // An unusable tag is an opaque version token, so a write with a stale one is a 412
+        assertThat(ifMatch.isSatisfiedBy(Version.exactly("abc"))).isFalse();
+
+        var ifNoneMatchRequest = createRequest("If-None-Match", headerValue);
+
+        var ifNoneMatch = RESOLVER.resolveArgument(null, null, ifNoneMatchRequest, null);
+
+        // It is not recognized as a representation validator, so it cannot forbid the row version
+        assertThat(ifNoneMatch.isSatisfiedBy(Version.exactly("abc"))).isTrue();
     }
 }

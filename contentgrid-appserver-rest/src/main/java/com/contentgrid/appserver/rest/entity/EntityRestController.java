@@ -12,9 +12,11 @@ import com.contentgrid.appserver.domain.data.RequestInputData;
 import com.contentgrid.appserver.domain.paging.cursor.EncodedCursorPagination;
 import com.contentgrid.appserver.domain.values.EntityId;
 import com.contentgrid.appserver.domain.values.EntityRequest;
+import com.contentgrid.appserver.domain.values.version.ExactlyVersion;
 import com.contentgrid.appserver.domain.values.version.VersionConstraint;
 import com.contentgrid.appserver.domain.values.exception.EntityIdNotFoundException;
 import com.contentgrid.appserver.rest.EncodedCursorPaginationHandlerMethodArgumentResolver;
+import com.contentgrid.appserver.rest.VersionConstraintArgumentResolver;
 import com.contentgrid.appserver.rest.VersionValidator;
 import com.contentgrid.appserver.rest.entity.assembler.EntityDataRepresentationModel;
 import com.contentgrid.appserver.rest.entity.assembler.EntityDataRepresentationModelAssembler;
@@ -22,6 +24,7 @@ import com.contentgrid.appserver.rest.data.ConversionServiceRequestInputData;
 import com.contentgrid.appserver.rest.data.DataTypeExceptionSpecifyingRequestInputData;
 import com.contentgrid.appserver.rest.data.MultipartRequestInputData;
 import com.contentgrid.appserver.rest.data.conversion.StringDataEntryToRelationDataEntryConverter;
+import com.contentgrid.appserver.rest.hal.forms.HalFormsEntityTag;
 import com.contentgrid.appserver.rest.hal.forms.HalFormsNegotiation;
 import com.contentgrid.appserver.rest.hal.links.factory.LinkFactoryProvider;
 import com.contentgrid.appserver.rest.mapping.SpecializedOnEntity;
@@ -33,6 +36,8 @@ import org.springframework.core.convert.ConversionService;
 import org.springframework.core.convert.support.GenericConversionService;
 import org.springframework.hateoas.CollectionModel;
 import org.springframework.hateoas.IanaLinkRelations;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.util.MultiValueMap;
@@ -59,6 +64,7 @@ public class EntityRestController {
     private final ConversionService conversionService;
     private final EntityDataRepresentationModelAssembler assembler;
     private final VersionValidator versionValidator;
+    private final VersionConstraintArgumentResolver versionConstraintArgumentResolver;
 
     private Entity getEntityOrThrow(Application application, PathSegmentName entityName) {
         return application.getEntityByPathSegment(entityName)
@@ -79,6 +85,23 @@ public class EntityRestController {
                 authorizationContext.restrictTemplates(), Map.of());
     }
 
+    /**
+     * A response is permission-dependent only when an OPA sidecar verified the templates and the response is
+     * negotiated as HAL-FORMS. Plain HAL, JSON and non-sidecar responses keep their existing validators and caching.
+     */
+    private static boolean restrictedHalForms(AuthorizationContext authorizationContext, WebRequest webRequest) {
+        return authorizationContext.restrictTemplates() && HalFormsNegotiation.isHalForms(webRequest);
+    }
+
+    /**
+     * The templates of a sidecar HAL-FORMS response are a statement of the caller's permissions, so the response must
+     * not be shared and it must not be confused with another negotiated representation.
+     */
+    private static <B extends ResponseEntity.HeadersBuilder<B>> B permissionDependent(B response) {
+        return response.header(HttpHeaders.CACHE_CONTROL, "private")
+                .header(HttpHeaders.VARY, HttpHeaders.ACCEPT);
+    }
+
     // Workaround for https://github.com/spring-projects/spring-framework/issues/23820
     // We need this so you can have a single ?sort=foo,asc parameter without it splitting on the comma
     @InitBinder
@@ -87,7 +110,7 @@ public class EntityRestController {
     }
 
     @GetMapping("/{entityName}")
-    public CollectionModel<EntityDataRepresentationModel> listEntity(
+    public ResponseEntity<CollectionModel<EntityDataRepresentationModel>> listEntity(
             Application application,
             @PathVariable PathSegmentName entityName,
             AuthorizationContext authorizationContext,
@@ -107,9 +130,14 @@ public class EntityRestController {
         var results = datamodelApi.findAll(application, entity, paramsWithoutPaging, pagination,
                 withTemplateProjections(authorizationContext, webRequest));
 
-        return assembler.withContext(application, entity.getName(), userLocales, linkFactoryProvider,
+        var model = assembler.withContext(application, entity.getName(), userLocales, linkFactoryProvider,
                         paramsWithoutPaging, pagination, authorizationContext.restrictTemplates())
                 .toCollectionModel(results);
+
+        if (restrictedHalForms(authorizationContext, webRequest)) {
+            return permissionDependent(ResponseEntity.ok()).body(model);
+        }
+        return ResponseEntity.ok(model);
     }
 
     @GetMapping("/{entityName}/{id}")
@@ -132,14 +160,39 @@ public class EntityRestController {
                 )
                 .orElseThrow(() -> new EntityIdNotFoundException(entity.getName(), id));
 
-        if (versionValidator.checkVersion(webRequest, versionConstraint, result.getIdentity().getVersion())) {
+        var version = result.getIdentity().getVersion();
+
+        // Only a sidecar HAL-FORMS item advertises policy-dependent templates, so only that representation needs a
+        // validator that changes with them; every other representation keeps the row version as its validator.
+        if (restrictedHalForms(authorizationContext, webRequest) && version instanceof ExactlyVersion exactlyVersion) {
+            var model = assembler.withContext(application, entity.getName(), userLocales, linkFactoryProvider,
+                    authorizationContext.restrictTemplates()).toModel(result);
+            var representationTag = HalFormsEntityTag.create(exactlyVersion.getVersion(), model.getTemplates().keySet());
+
+            // Only If-Match is a row-version precondition here; If-None-Match was just compared to the representation
+            var ifMatch = versionConstraintArgumentResolver.resolveIfMatch(webRequest);
+            if (versionValidator.checkRepresentationVersion(webRequest, ifMatch, version, representationTag)) {
+                return permissionDependent(ResponseEntity.status(HttpStatus.NOT_MODIFIED))
+                        .eTag(representationTag.toString())
+                        .build();
+            }
+            return permissionDependent(ResponseEntity.ok())
+                    .eTag(representationTag.toString())
+                    .body(model);
+        }
+
+        if (versionValidator.checkVersion(webRequest, versionConstraint, version)) {
             return null; // The response headers inside webRequest are modified as side effect
         }
 
-        return ResponseEntity.ok()
-                .eTag(versionValidator.calculateETag(result.getIdentity().getVersion()))
-                .body(assembler.withContext(application, entity.getName(), userLocales, linkFactoryProvider,
-                        authorizationContext.restrictTemplates()).toModel(result));
+        var body = assembler.withContext(application, entity.getName(), userLocales, linkFactoryProvider,
+                authorizationContext.restrictTemplates()).toModel(result);
+        var ok = ResponseEntity.ok().eTag(versionValidator.calculateETag(version));
+        if (restrictedHalForms(authorizationContext, webRequest)) {
+            // Unversioned items cannot be revalidated, but their forms are still permission-dependent
+            return permissionDependent(ok).body(body);
+        }
+        return ok.body(body);
     }
 
     @PostMapping("/{entityName}")

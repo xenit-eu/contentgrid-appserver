@@ -5,8 +5,10 @@ import com.contentgrid.appserver.domain.values.version.NonExistingVersion;
 import com.contentgrid.appserver.domain.values.version.UnspecifiedVersion;
 import com.contentgrid.appserver.domain.values.version.Version;
 import com.contentgrid.appserver.domain.values.version.VersionConstraint;
+import com.contentgrid.appserver.rest.hal.forms.HalFormsEntityTag;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 import java.util.stream.Stream;
 import lombok.AccessLevel;
 import lombok.NonNull;
@@ -20,6 +22,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.support.WebDataBinderFactory;
 import org.springframework.web.context.request.NativeWebRequest;
+import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.method.support.HandlerMethodArgumentResolver;
 import org.springframework.web.method.support.ModelAndViewContainer;
 import org.springframework.web.server.ResponseStatusException;
@@ -39,33 +42,59 @@ public class VersionConstraintArgumentResolver implements HandlerMethodArgumentR
     public VersionConstraint resolveArgument(MethodParameter parameter, ModelAndViewContainer mavContainer,
             NativeWebRequest webRequest, WebDataBinderFactory binderFactory) {
 
-        var matching = createEtags(webRequest.getHeaderValues(HttpHeaders.IF_MATCH))
-                .map(etag -> toVersion(etag, true)) // Strong comparison per RFC 9110 13.1.1
-                .toList();
-
-        var notMatching = createEtags(webRequest.getHeaderValues(HttpHeaders.IF_NONE_MATCH))
-                .map(etag -> toVersion(etag, false)) // Weak comparison per RFC 9110 13.1.2
-                .toList();
-
-        if (matching.isEmpty()) {
-            // If there is no If-Match constraint, any version is okay
-            matching = List.of(VersionConstraint.ANY);
-        }
-
-        return new ConstrainedVersion(matching, notMatching);
+        return new ConstrainedVersion(acceptableVersions(webRequest), forbiddenVersions(webRequest));
     }
 
-    private VersionConstraint toVersion(ETag eTag, boolean strongComparison) {
+    /**
+     * Resolves only the strong {@code If-Match} preconditions of a request.
+     * <p>
+     * A retrieval that compares its representation validator separately must not let the {@code If-None-Match} tags
+     * forbid the row version: for a retrieval they decide between a 304 and a fresh representation, never a 412.
+     */
+    public VersionConstraint resolveIfMatch(WebRequest webRequest) {
+        return new ConstrainedVersion(acceptableVersions(webRequest), List.of());
+    }
+
+    private List<VersionConstraint> acceptableVersions(WebRequest webRequest) {
+        var matching = createEtags(webRequest.getHeaderValues(HttpHeaders.IF_MATCH))
+                .map(this::toMatchingVersion) // Strong comparison per RFC 9110 13.1.1
+                .toList();
+
+        // If there is no If-Match constraint, any version is okay
+        return matching.isEmpty() ? List.of(VersionConstraint.ANY) : matching;
+    }
+
+    private List<VersionConstraint> forbiddenVersions(WebRequest webRequest) {
+        return createEtags(webRequest.getHeaderValues(HttpHeaders.IF_NONE_MATCH))
+                .map(this::toNotMatchingVersion) // Weak comparison per RFC 9110 13.1.2
+                .flatMap(Optional::stream)
+                .toList();
+    }
+
+    private VersionConstraint toMatchingVersion(ETag eTag) {
         if (eTag.isWildcard()) {
             return Version.unspecified();
         }
-        if (strongComparison && eTag.weak()) {
+        if (eTag.weak()) {
             // Weak etag used under strong comparison; they should never match anything.
             // -> No acceptable version, all versions are forbidden
             return new ConstrainedVersion(List.of(), List.of(VersionConstraint.ANY));
         }
+        // A HAL-FORMS representation tag namespaces the version, so writing the tag that was read stays valid
+        return Version.exactly(HalFormsEntityTag.versionFromTag(eTag.tag()).orElseGet(eTag::tag));
+    }
+
+    private Optional<VersionConstraint> toNotMatchingVersion(ETag eTag) {
+        if (eTag.isWildcard()) {
+            return Optional.of(Version.unspecified());
+        }
+        if (HalFormsEntityTag.versionFromTag(eTag.tag()).isPresent()) {
+            // A representation tag describes the rendered templates, not the row version. Whether it still matches
+            // the representation is decided against the response tag; it must not forbid the row version here.
+            return Optional.empty();
+        }
         // Note that under weak comparison, a strong and a weak etag with the same tag value are still a match
-        return Version.exactly(eTag.tag());
+        return Optional.of(Version.exactly(eTag.tag()));
     }
 
     private Stream<ETag> createEtags(String[] headers) {

@@ -3,6 +3,7 @@ package com.contentgrid.appserver.rest.entity;
 import static com.contentgrid.appserver.application.model.fixtures.ModelTestFixtures.*;
 import static com.contentgrid.appserver.rest.test.ProblemDetailsMockMvcMatchers.problemDetails;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasItems;
@@ -44,10 +45,15 @@ import com.contentgrid.appserver.domain.data.type.TechnicalDataType;
 import com.contentgrid.appserver.domain.paging.ResultSlice;
 import com.contentgrid.appserver.domain.values.EntityId;
 import com.contentgrid.appserver.domain.values.EntityIdentity;
+import com.contentgrid.appserver.domain.values.exception.UnsatisfiedVersionException;
+import com.contentgrid.appserver.domain.values.version.Version;
 import com.contentgrid.appserver.domain.values.version.VersionConstraint;
+import com.contentgrid.appserver.rest.VersionConstraintArgumentResolver;
 import com.contentgrid.appserver.rest.VersionValidator;
 import com.contentgrid.appserver.rest.entity.assembler.EntityDataRepresentationModel;
 import com.contentgrid.appserver.rest.entity.assembler.EntityDataRepresentationModelAssembler;
+import com.contentgrid.appserver.rest.hal.forms.HalFormsEntityTag;
+import com.contentgrid.appserver.rest.hal.forms.HalFormsTemplate;
 import com.contentgrid.appserver.rest.test.TestApplication;
 import com.contentgrid.appserver.query.engine.api.TableCreator;
 import com.contentgrid.appserver.rest.entity.EntityRestControllerTest.TestConfig;
@@ -83,6 +89,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
@@ -99,6 +106,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.hateoas.MediaTypes;
+import org.springframework.http.ETag;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
@@ -1792,6 +1800,47 @@ class EntityRestControllerTest {
         }
 
         @Test
+        void testUpdateWithHalFormsRepresentationTagAsIfMatch() throws Exception {
+            var createResponse = createInvoice();
+            var version = ETag.parse(createResponse.getHeader(HttpHeaders.ETAG)).getFirst().tag();
+            var representationTag = HalFormsEntityTag.create(version, Set.of("default"));
+
+            // The representation tag a client read from a HAL-FORMS item is a valid write precondition
+            var updateResponse = mockMvc.perform(patch(createResponse.getRedirectedUrl())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .header(HttpHeaders.IF_MATCH, representationTag.toString())
+                            .content("""
+                                    {
+                                        "number": "456",
+                                        "amount": "123"
+                                    }
+                                    """)
+                    )
+                    .andExpect(status().isNoContent())
+                    .andExpect(header().exists(HttpHeaders.ETAG))
+                    .andReturn()
+                    .getResponse();
+
+            assertThat(updateResponse.getHeader(HttpHeaders.ETAG)).isNotEqualTo(representationTag.toString());
+
+            // The same representation tag is stale after the write
+            mockMvc.perform(patch(createResponse.getRedirectedUrl())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .header(HttpHeaders.IF_MATCH, representationTag.toString())
+                            .content("""
+                                    {
+                                        "number": "789"
+                                    }
+                                    """)
+                    )
+                    .andExpect(ProblemDetailsMockMvcMatchers.problemDetails()
+                            .withStatusCode(HttpStatus.PRECONDITION_FAILED)
+                            .withType("https://contentgrid.cloud/problems/unsatisfied-version")
+                            .withTitle("Object has changed")
+                    );
+        }
+
+        @Test
         void testUpdateIncorrectIfMatch() throws Exception {
             var createResponse = createInvoice();
 
@@ -2640,7 +2689,7 @@ class EntityRestControllerTest {
                 EntityDataRepresentationModelAssembler.class);
         private final VersionValidator versionValidator = mock(VersionValidator.class);
         private final EntityRestController controller = new EntityRestController(datamodelApi,
-                new GenericConversionService(), assembler, versionValidator);
+                new GenericConversionService(), assembler, versionValidator, new VersionConstraintArgumentResolver());
 
         private final EntityIdentity identity = EntityIdentity.forEntity(INVOICE.getName(),
                 EntityId.of(UUID.randomUUID()));
@@ -2763,6 +2812,251 @@ class EntityRestControllerTest {
             if (accept != null) {
                 request.addHeader(HttpHeaders.ACCEPT, accept);
             }
+            return new ServletWebRequest(request);
+        }
+    }
+
+    @Nested
+    class ConditionalRequestValidators {
+
+        private static final String RAW_VERSION = "v1";
+
+        private final DatamodelApi datamodelApi = mock(DatamodelApi.class);
+        private final EntityDataRepresentationModelAssembler assembler = mock(
+                EntityDataRepresentationModelAssembler.class);
+        private final VersionValidator versionValidator = new VersionValidator(conversionService());
+        private final VersionConstraintArgumentResolver versionConstraintArgumentResolver =
+                new VersionConstraintArgumentResolver();
+        private final EntityRestController controller = new EntityRestController(datamodelApi,
+                conversionService(), assembler, versionValidator, versionConstraintArgumentResolver);
+
+        private final EntityIdentity identity = EntityIdentity.forEntity(INVOICE.getName(),
+                        EntityId.of(UUID.randomUUID()))
+                .withVersion(Version.exactly(RAW_VERSION));
+        private final EntityInstance invoice = mock(EntityInstance.class);
+        private final AuthorizationContext restricted = new AuthorizationContext(Scalar.of(true), null, true, Map.of());
+
+        @SuppressWarnings("unchecked")
+        private final RepresentationModelAssembler<EntityInstance, EntityDataRepresentationModel> modelAssembler = mock(
+                RepresentationModelAssembler.class);
+        @SuppressWarnings("unchecked")
+        private final RepresentationModelAssembler<EntityInstance, EntityDataRepresentationModel> collectionAssembler = mock(
+                RepresentationModelAssembler.class);
+
+        private EntityDataRepresentationModel renderedModel;
+
+        private static GenericConversionService conversionService() {
+            var conversionService = new GenericConversionService();
+            conversionService.addConverter(new VersionConstraintArgumentResolver());
+            return conversionService;
+        }
+
+        @BeforeEach
+        void setUpMocks() {
+            when(invoice.getIdentity()).thenReturn(identity);
+            when(invoice.getData()).thenReturn(new LinkedHashMap<>());
+            givenTemplates("default");
+
+            doReturn(Optional.of(invoice)).when(datamodelApi).findById(any(), any(), any());
+            when(assembler.withContext(any(), any(), any(), any(), anyBoolean())).thenReturn(modelAssembler);
+            when(assembler.withContext(any(), any(), any(), any(), any(), any(), anyBoolean()))
+                    .thenReturn(collectionAssembler);
+            when(modelAssembler.toModel(any())).thenAnswer(invocation -> renderedModel);
+            when(modelAssembler.toCollectionModel(any())).thenReturn(mock(CollectionModel.class));
+        }
+
+        private void givenTemplates(String... keys) {
+            var model = EntityDataRepresentationModel.from(invoice)
+                    .add(Link.of("http://localhost/invoices/" + identity.getEntityId()).withSelfRel());
+            for (var key : keys) {
+                model.addTemplate(HalFormsTemplate.builder().key(key).httpMethod(HttpMethod.PUT).build());
+            }
+            renderedModel = model;
+        }
+
+        @Test
+        void unchangedTemplatesRevalidateAgainstTheirOwnTag() {
+            givenTemplates("default", "add-members");
+            var permitted = conditionalGet(restricted, MediaTypes.HAL_FORMS_JSON_VALUE, null, null);
+
+            assertThat(permitted.status()).isEqualTo(HttpStatus.OK.value());
+            assertThat(permitted.etag()).startsWith("\"cg-hf1.");
+
+            var revalidated = conditionalGet(restricted, MediaTypes.HAL_FORMS_JSON_VALUE, permitted.etag(), null);
+
+            assertThat(revalidated.status()).isEqualTo(HttpStatus.NOT_MODIFIED.value());
+            assertThat(revalidated.etag()).isEqualTo(permitted.etag());
+            assertThat(revalidated.hasBody()).isFalse();
+        }
+
+        @Test
+        void changedTemplatesReturnAFreshRepresentation() {
+            givenTemplates("default", "add-members");
+            var permitted = conditionalGet(restricted, MediaTypes.HAL_FORMS_JSON_VALUE, null, null);
+
+            givenTemplates("default");
+            var narrowed = conditionalGet(restricted, MediaTypes.HAL_FORMS_JSON_VALUE, permitted.etag(), null);
+
+            assertThat(narrowed.status()).isEqualTo(HttpStatus.OK.value());
+            assertThat(narrowed.hasBody()).isTrue();
+            assertThat(narrowed.etag()).isNotEqualTo(permitted.etag());
+        }
+
+        @Test
+        void representationTagIsComparedWeakly() {
+            var permitted = conditionalGet(restricted, MediaTypes.HAL_FORMS_JSON_VALUE, null, null);
+
+            var revalidated = conditionalGet(restricted, MediaTypes.HAL_FORMS_JSON_VALUE,
+                    "W/" + permitted.etag(), null);
+
+            assertThat(revalidated.status()).isEqualTo(HttpStatus.NOT_MODIFIED.value());
+        }
+
+        @Test
+        void wildcardIfNoneMatchIsNotModified() {
+            var revalidated = conditionalGet(restricted, MediaTypes.HAL_FORMS_JSON_VALUE, "*", null);
+
+            assertThat(revalidated.status()).isEqualTo(HttpStatus.NOT_MODIFIED.value());
+            assertThat(revalidated.hasBody()).isFalse();
+        }
+
+        @Test
+        void rawVersionTagDoesNotRevalidateRestrictedForms() {
+            var response = conditionalGet(restricted, MediaTypes.HAL_FORMS_JSON_VALUE,
+                    "\"" + RAW_VERSION + "\"", null);
+
+            // A version-only tag cannot vouch for the templates, so the representation must be sent again
+            assertThat(response.status()).isEqualTo(HttpStatus.OK.value());
+            assertThat(response.hasBody()).isTrue();
+            assertThat(response.etag()).startsWith("\"cg-hf1.");
+        }
+
+        @Test
+        void malformedRepresentationTagDoesNotRevalidate() {
+            var response = conditionalGet(restricted, MediaTypes.HAL_FORMS_JSON_VALUE, "\"cg-hf1.YWJj\"", null);
+
+            assertThat(response.status()).isEqualTo(HttpStatus.OK.value());
+            assertThat(response.hasBody()).isTrue();
+        }
+
+        @Test
+        void restrictedFormsArePrivateAndVaryOnAccept() {
+            var body = conditionalGet(restricted, MediaTypes.HAL_FORMS_JSON_VALUE, null, null);
+
+            assertThat(body.cacheControl()).isEqualTo("private");
+            assertThat(body.vary()).isEqualTo(HttpHeaders.ACCEPT);
+
+            var notModified = conditionalGet(restricted, MediaTypes.HAL_FORMS_JSON_VALUE, body.etag(), null);
+
+            assertThat(notModified.status()).isEqualTo(HttpStatus.NOT_MODIFIED.value());
+            assertThat(notModified.cacheControl()).isEqualTo("private");
+            assertThat(notModified.vary()).isEqualTo(HttpHeaders.ACCEPT);
+        }
+
+        @Test
+        void unrestrictedFormsKeepTheRowVersionValidator() {
+            var response = conditionalGet(AuthorizationContext.allowAll(), MediaTypes.HAL_FORMS_JSON_VALUE, null, null);
+
+            assertThat(response.etag()).isEqualTo("\"" + RAW_VERSION + "\"");
+            assertThat(response.cacheControl()).isNull();
+        }
+
+        @Test
+        void plainHalKeepsTheRowVersionValidator() {
+            var response = conditionalGet(restricted, MediaTypes.HAL_JSON_VALUE,
+                    "\"" + RAW_VERSION + "\"", null);
+
+            assertThat(response.status()).isEqualTo(HttpStatus.NOT_MODIFIED.value());
+            assertThat(response.cacheControl()).isNull();
+        }
+
+        @Test
+        void ifMatchValidatesTheRowVersionExtractedFromTheRepresentationTag() {
+            var currentTag = conditionalGet(restricted, MediaTypes.HAL_FORMS_JSON_VALUE, null, null).etag();
+
+            assertThat(conditionalGet(restricted, MediaTypes.HAL_FORMS_JSON_VALUE, null, currentTag).status())
+                    .isEqualTo(HttpStatus.OK.value());
+
+            var staleTag = HalFormsEntityTag.create("v0", Set.of("default")).toString();
+
+            assertThatThrownBy(() -> conditionalGet(restricted, MediaTypes.HAL_FORMS_JSON_VALUE, null, staleTag))
+                    .isInstanceOf(UnsatisfiedVersionException.class);
+        }
+
+        @Test
+        void unversionedEntitiesStayUnversioned() {
+            when(invoice.getIdentity()).thenReturn(
+                    EntityIdentity.forEntity(INVOICE.getName(), identity.getEntityId()));
+
+            var response = conditionalGet(restricted, MediaTypes.HAL_FORMS_JSON_VALUE, null, null);
+
+            assertThat(response.status()).isEqualTo(HttpStatus.OK.value());
+            assertThat(response.etag()).isNull();
+            assertThat(response.cacheControl()).isEqualTo("private");
+        }
+
+        @Test
+        void restrictedCollectionFormsArePrivate() {
+            when(datamodelApi.findAll(any(), any(), any(), any(), any())).thenReturn(mock(ResultSlice.class));
+
+            var response = controller.listEntity(APPLICATION, PathSegmentName.of("invoices"), restricted,
+                    webRequest(MediaTypes.HAL_FORMS_JSON_VALUE), new LinkedMultiValueMap<>(), null,
+                    UserLocales.defaults(), null);
+
+            assertThat(response.getHeaders().getCacheControl()).isEqualTo("private");
+            assertThat(response.getHeaders().getVary()).containsExactly(HttpHeaders.ACCEPT);
+        }
+
+        @Test
+        void plainHalCollectionIsNotMarkedPrivate() {
+            when(datamodelApi.findAll(any(), any(), any(), any(), any())).thenReturn(mock(ResultSlice.class));
+
+            var response = controller.listEntity(APPLICATION, PathSegmentName.of("invoices"), restricted,
+                    webRequest(MediaTypes.HAL_JSON_VALUE), new LinkedMultiValueMap<>(), null,
+                    UserLocales.defaults(), null);
+
+            assertThat(response.getHeaders().getCacheControl()).isNull();
+            assertThat(response.getHeaders().getVary()).isEmpty();
+        }
+
+        private Conditional conditionalGet(AuthorizationContext authorizationContext, String accept,
+                String ifNoneMatch, String ifMatch) {
+            var request = new MockHttpServletRequest(HttpMethod.GET.name(), "/invoices/" + identity.getEntityId());
+            if (accept != null) {
+                request.addHeader(HttpHeaders.ACCEPT, accept);
+            }
+            if (ifNoneMatch != null) {
+                request.addHeader(HttpHeaders.IF_NONE_MATCH, ifNoneMatch);
+            }
+            if (ifMatch != null) {
+                request.addHeader(HttpHeaders.IF_MATCH, ifMatch);
+            }
+            var response = new MockHttpServletResponse();
+            var webRequest = new ServletWebRequest(request, response);
+
+            var versionConstraint = versionConstraintArgumentResolver
+                    .resolveArgument(null, null, webRequest, null);
+            var entity = controller.getEntity(APPLICATION, PathSegmentName.of("invoices"), identity.getEntityId(),
+                    versionConstraint, webRequest, authorizationContext, UserLocales.defaults(), null);
+
+            if (entity == null) {
+                // A Not Modified response written to the web request by the version validator
+                return new Conditional(response.getStatus(), response.getHeader(HttpHeaders.ETAG),
+                        response.getHeader(HttpHeaders.CACHE_CONTROL), response.getHeader(HttpHeaders.VARY), false);
+            }
+            var vary = entity.getHeaders().getVary();
+            return new Conditional(entity.getStatusCode().value(), entity.getHeaders().getETag(),
+                    entity.getHeaders().getCacheControl(),
+                    vary == null ? null : String.join(", ", vary), entity.getBody() != null);
+        }
+
+        private record Conditional(int status, String etag, String cacheControl, String vary, boolean hasBody) {
+
+        }
+
+        private static WebRequest webRequest(String accept) {
+            var request = new MockHttpServletRequest();
+            request.addHeader(HttpHeaders.ACCEPT, accept);
             return new ServletWebRequest(request);
         }
     }
