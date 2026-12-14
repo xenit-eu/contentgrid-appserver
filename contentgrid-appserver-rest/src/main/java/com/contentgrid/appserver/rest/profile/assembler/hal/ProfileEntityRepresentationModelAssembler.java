@@ -10,7 +10,6 @@ import com.contentgrid.appserver.rest.entity.EntityRestController;
 import com.contentgrid.appserver.rest.hal.forms.HalFormsTemplate;
 import com.contentgrid.appserver.rest.hal.links.factory.LinkFactoryProvider.CollectionParameters;
 import com.contentgrid.hateoas.spring.server.RepresentationModelContextAssembler;
-import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import org.springframework.hateoas.IanaLinkRelations;
 import org.springframework.hateoas.Link;
@@ -31,12 +30,8 @@ public class ProfileEntityRepresentationModelAssembler implements Representation
                 .name(entity.getName().getValue())
                 .title(translation.getSingularName())
                 .description(translation.getDescription())
-                .attributes(entity.getAllAttributes().stream()
-                        .flatMap(attribute -> Stream.ofNullable(attributeAssembler.toModel(attribute, context.withEntity(entity.getName()))))
-                        .toList())
-                .relations(context.application().getRelationsForSourceEntity(entity).stream()
-                        .flatMap(relation -> Stream.ofNullable(relationAssembler.toModel(relation, context)))
-                        .toList())
+                .attributes(attributeAssembler.toCollectionModel(entity.getAllAttributes(), context.withEntity(entity.getName())))
+                .relations(relationAssembler.toCollectionModel(context.application().getRelationsForSourceEntity(entity), context))
                 .build();
         var collectionLink = context.linkFactoryProvider().toCollection(entity.getName(), CollectionParameters.defaults())
                 .withRel(IanaLinkRelations.DESCRIBES)

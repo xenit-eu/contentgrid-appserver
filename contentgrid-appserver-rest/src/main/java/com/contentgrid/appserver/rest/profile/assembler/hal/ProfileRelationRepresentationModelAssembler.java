@@ -7,6 +7,7 @@ import com.contentgrid.appserver.application.model.relations.Relation;
 import com.contentgrid.appserver.application.model.relations.flags.HiddenEndpointFlag;
 import com.contentgrid.appserver.rest.profile.assembler.BlueprintLinkRelations;
 import lombok.RequiredArgsConstructor;
+import org.springframework.hateoas.CollectionModel;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -44,4 +45,9 @@ public class ProfileRelationRepresentationModelAssembler extends
         return relationModel;
     }
 
+    @Override
+    public CollectionModel<ProfileRelationRepresentationModel> toCollectionModel(Iterable<? extends Relation> entities,
+            AppContext context) {
+        return super.toCollectionModel(entities, context).withFallbackType(ProfileRelationRepresentationModel.class);
+    }
 }

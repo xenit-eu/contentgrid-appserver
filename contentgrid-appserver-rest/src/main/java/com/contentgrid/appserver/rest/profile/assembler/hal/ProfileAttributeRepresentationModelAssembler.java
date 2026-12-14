@@ -144,4 +144,9 @@ public class ProfileAttributeRepresentationModelAssembler extends FilteredRepres
         };
     }
 
+    @Override
+    public CollectionModel<ProfileAttributeRepresentationModel> toCollectionModel(
+            Iterable<? extends Attribute> entities, EntityContext context) {
+        return super.toCollectionModel(entities, context).withFallbackType(ProfileAttributeRepresentationModel.class);
+    }
 }
