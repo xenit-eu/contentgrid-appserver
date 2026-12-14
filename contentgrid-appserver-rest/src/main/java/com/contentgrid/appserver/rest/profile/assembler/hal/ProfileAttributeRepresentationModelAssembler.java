@@ -25,11 +25,12 @@ import java.util.Optional;
 import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.NonNull;
+import org.springframework.hateoas.CollectionModel;
 import org.springframework.stereotype.Component;
 
 @RequiredArgsConstructor
 @Component
-public class ProfileAttributeRepresentationModelAssembler implements RepresentationModelContextAssembler<Attribute, ProfileAttributeRepresentationModel, EntityContext> {
+public class ProfileAttributeRepresentationModelAssembler extends FilteredRepresentationModelContextAssembler<Attribute, ProfileAttributeRepresentationModel, EntityContext> {
 
     private final RepresentationModelContextAssembler<SearchFilter, ProfileSearchParamRepresentationModel, PropertyContext> searchParamAssembler;
 
@@ -117,11 +118,9 @@ public class ProfileAttributeRepresentationModelAssembler implements Representat
                 .build();
     }
 
-    private @NonNull List<ProfileSearchParamRepresentationModel> searchParams(EntityContext context,
+    private @NonNull CollectionModel<ProfileSearchParamRepresentationModel> searchParams(EntityContext context,
             AttributePath path) {
-        return context.entity().getSearchFilters().stream()
-                .flatMap(filter -> Stream.ofNullable(searchParamAssembler.toModel(filter, context.withProperty(path))))
-                .toList();
+        return searchParamAssembler.toCollectionModel(context.entity().getSearchFilters(), context.withProperty(path));
     }
 
     private ProfileAttributeConstraintRepresentationModel attributeConstraintToModel(Constraint constraint) {

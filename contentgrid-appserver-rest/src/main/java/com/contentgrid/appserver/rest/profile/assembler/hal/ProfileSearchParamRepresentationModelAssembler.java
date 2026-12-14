@@ -4,12 +4,12 @@ import com.contentgrid.appserver.application.model.searchfilters.BaseAttributeSe
 import com.contentgrid.appserver.application.model.searchfilters.SearchFilter;
 import com.contentgrid.appserver.application.model.searchfilters.flags.HiddenSearchFilterFlag;
 import com.contentgrid.appserver.rest.profile.assembler.hal.ProfileSearchParamRepresentationModel.ProfileSearchParamType;
-import com.contentgrid.hateoas.spring.server.RepresentationModelContextAssembler;
 import java.util.Objects;
+import org.springframework.hateoas.CollectionModel;
 import org.springframework.stereotype.Component;
 
 @Component
-public class ProfileSearchParamRepresentationModelAssembler implements RepresentationModelContextAssembler<SearchFilter, ProfileSearchParamRepresentationModel, PropertyContext> {
+public class ProfileSearchParamRepresentationModelAssembler extends FilteredRepresentationModelContextAssembler<SearchFilter, ProfileSearchParamRepresentationModel, PropertyContext> {
 
     @Override
     public ProfileSearchParamRepresentationModel toModel(SearchFilter filter, PropertyContext context) {
@@ -38,5 +38,11 @@ public class ProfileSearchParamRepresentationModelAssembler implements Represent
                 .title(translations.getName())
                 .type(type)
                 .build();
+    }
+
+    @Override
+    public CollectionModel<ProfileSearchParamRepresentationModel> toCollectionModel(
+            Iterable<? extends SearchFilter> entities, PropertyContext context) {
+        return super.toCollectionModel(entities, context).withFallbackType(ProfileSearchParamRepresentationModel.class);
     }
 }

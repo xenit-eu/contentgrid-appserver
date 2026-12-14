@@ -6,14 +6,13 @@ import com.contentgrid.appserver.application.model.relations.OneToManyRelation;
 import com.contentgrid.appserver.application.model.relations.Relation;
 import com.contentgrid.appserver.application.model.relations.flags.HiddenEndpointFlag;
 import com.contentgrid.appserver.rest.profile.assembler.BlueprintLinkRelations;
-import com.contentgrid.hateoas.spring.server.RepresentationModelContextAssembler;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 @Component
 @RequiredArgsConstructor
-public class ProfileRelationRepresentationModelAssembler implements
-        RepresentationModelContextAssembler<Relation, ProfileRelationRepresentationModel, AppContext> {
+public class ProfileRelationRepresentationModelAssembler extends
+        FilteredRepresentationModelContextAssembler<Relation, ProfileRelationRepresentationModel, AppContext> {
 
     @Override
     public ProfileRelationRepresentationModel toModel(Relation relation, AppContext context) {
