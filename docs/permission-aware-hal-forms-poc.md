@@ -64,9 +64,103 @@ An older bundle can omit `hal_form_permissions` entirely. Its `allow` still gove
 
 Sources: [bundle adapter](../contentgrid-appserver-actuators/src/main/resources/rego/hal-form-decisions.rego), [batch PDP client](../contentgrid-appserver-security/src/main/java/com/contentgrid/appserver/security/opa/authorization/AppserverOpaPolicyDecisionPointClient.java), [decision decoder](../contentgrid-appserver-security/src/main/java/com/contentgrid/appserver/security/opa/authorization/OpaBatchDecisionDecoder.java), and [real-sidecar policy fixture](../contentgrid-appserver-integration-test/src/test/resources/rego/policy.rego). In Scribe, see `RestResourcePermissionModel` and `HalFormPermissionsRegoRuleGenerator` in `scribe-generator/src/main/java/com/contentgrid/scribe/generator/opa/`.
 
+### Captured compile response: creator audit metadata
+
+This example was captured from OPA `1.23.0` with the appserver's bundle adapter and a small example policy for `GET /customers`. A user can read rows created under their issuer, but gets the update form only for rows they created themselves. The GET `allow` rule uses `can_read_customer`; the PUT `allow` rule and the form capability reuse `can_update_customer`:
+
+```rego
+can_read_customer if {
+    input.auth.authenticated == true
+    input.auth.principal.kind == "user"
+    input.entity.audit_metadata.created_by.namespace == input.auth.principal.iss
+}
+
+can_update_customer if {
+    can_read_customer
+    input.entity.audit_metadata.created_by.id == input.auth.principal.sub
+}
+
+hal_form_permissions contains "item:update" if {
+    input.request.path[0] == "customers"
+    can_update_customer
+}
+```
+
+The compile input identifies the caller as `sub: "alice"`, `iss: "https://id.example.test"`. The entire `input.entity` document is unknown. This is the actual batch response, reformatted for readability:
+
+```json
+{
+  "result": {
+    "queries": [
+      [
+        {"index": 0, "terms": [
+          {"type": "ref", "value": [{"type": "var", "value": "eq"}]},
+          {"type": "string", "value": "https://id.example.test"},
+          {"type": "ref", "value": [
+            {"type": "var", "value": "input"}, {"type": "string", "value": "entity"},
+            {"type": "string", "value": "audit_metadata"}, {"type": "string", "value": "created_by"},
+            {"type": "string", "value": "namespace"}
+          ]}
+        ]},
+        {"index": 1, "terms": [
+          {"type": "ref", "value": [{"type": "var", "value": "eq"}]},
+          {"type": "var", "value": "decision"}, {"type": "string", "value": "request"}
+        ]}
+      ],
+      [
+        {"index": 0, "terms": [
+          {"type": "ref", "value": [{"type": "var", "value": "eq"}]},
+          {"type": "string", "value": "https://id.example.test"},
+          {"type": "ref", "value": [
+            {"type": "var", "value": "input"}, {"type": "string", "value": "entity"},
+            {"type": "string", "value": "audit_metadata"}, {"type": "string", "value": "created_by"},
+            {"type": "string", "value": "namespace"}
+          ]}
+        ]},
+        {"index": 1, "terms": [
+          {"type": "ref", "value": [{"type": "var", "value": "eq"}]},
+          {"type": "string", "value": "alice"},
+          {"type": "ref", "value": [
+            {"type": "var", "value": "input"}, {"type": "string", "value": "entity"},
+            {"type": "string", "value": "audit_metadata"}, {"type": "string", "value": "created_by"},
+            {"type": "string", "value": "id"}
+          ]}
+        ]},
+        {"index": 2, "terms": [
+          {"type": "ref", "value": [{"type": "var", "value": "eq"}]},
+          {"type": "var", "value": "decision"},
+          {"type": "array", "value": [{"type": "string", "value": "form"}, {"type": "string", "value": "item:update"}]}
+        ]}
+      ]
+    ]
+  }
+}
+```
+
+OPA has substituted the caller's issuer and subject as string literals. Each inner array is one branch; its expressions must all hold. The decoder takes out the `eq(decision, …)` term and routes the remaining conditions by label:
+
+| Decision label | Remaining row condition | Used for |
+| --- | --- | --- |
+| `"request"` | `entity.audit_metadata.created_by.namespace == "https://id.example.test"` | Read filter (`WHERE`) |
+| `["form", "item:update"]` | Same namespace check **and** `entity.audit_metadata.created_by.id == "alice"` | Boolean field in `SELECT` for the update form |
+
+For the same input, the ordinary `data.contentgrid.appserver.allow == true` query returned only the namespace equality (the first expression above), with no label binding. The anonymous batch request produced `{"result":{}}`: no branches, so there is no request grant or form grant. For Alice, the absent `item:delete` branch means no delete form, not a denial of her read request.
+
 ## SQL: filter by read permission, project write permissions
 
 OPA doesn't fetch documents or see the page. Appserver passes the original request predicate and the separate action predicates through `AuthorizationContext` to the query engine. `TemplatePermissionProjection` uses the existing jOOQ predicate translator to turn each **distinct, nonconstant** action predicate into a typed boolean field. Equal predicates share a field. Constant true labels are carried without a column; false, unsupported, or SQL `NULL` results do not advertise a form.
+
+For the captured response above, the [customer model](../contentgrid-appserver-integration-test/src/testFixtures/resources/application-model.json) maps `created_by.namespace` and `created_by.id` to `audit_metadata__created_by_ns` and `audit_metadata__created_by_id`. The resulting list query has this shape (text normalization, other attributes, and pagination omitted):
+
+```sql
+SELECT c.id,
+       (c.audit_metadata__created_by_ns = :issuer
+        AND c.audit_metadata__created_by_id = :subject) AS "_template_permission_0"
+FROM customer AS c
+WHERE c.audit_metadata__created_by_ns = :issuer;
+```
+
+The bound `:issuer` and `:subject` are `https://id.example.test` and `alice`. If Bob created a row under the same issuer, Alice can still read it, but its projected update flag is false.
 
 For example, consider an illustrative customer policy with a read limit of 100, a lower edit limit shared by `item:update` and `relation:add:invoices`, and `item:delete` bound to one UUID. The page fetch has this shape (columns and binding syntax abbreviated):
 
