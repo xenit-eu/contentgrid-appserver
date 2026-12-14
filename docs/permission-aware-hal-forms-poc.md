@@ -202,12 +202,14 @@ The 5-statement case includes the existing count and its savepoint/timeout bookk
 
 Form permissions don't affect which rows qualify or how they are ordered. But the POC puts the permission expressions in the same `SELECT` that applies `OFFSET` and `LIMIT`. PostgreSQL can evaluate a projected expression **before** the `Limit` node discards skipped rows, or precompute a hash of relation matches. Deduplicating predicates doesn't prevent either plan.
 
-A synthetic `EXPLAIN (ANALYZE, BUFFERS)` probe on PostgreSQL 15 and 17 used 20,000 invoices, 60,000 invoice–product links, and a projected `EXISTS` check. Both query shapes fetched 16 rows (`15` display rows plus the POC's lookahead):
+A synthetic `EXPLAIN (ANALYZE, BUFFERS)` probe on PostgreSQL 15.20, 17.12, 18.7, and 19.0 used 20,000 invoices, 60,000 invoice–product links, and a projected `EXISTS` check. Both query shapes fetched 16 rows (`15` display rows plus the POC's lookahead). All four versions showed the same behavior:
 
 | Relation check | POC-style flat `SELECT` | Page selected first in a materialized CTE |
 | --- | --- | --- |
 | Row-dependent check at `OFFSET 9000` | 9,016 subplan executions, including skipped rows | 16 subplan executions |
 | Check eligible for a hash at `OFFSET 0` | Scanned all 60,000 links once to build the hash | Used indexed link lookups for the 16 fetched rows in this probe |
+
+At the deep offset, relation-subplan local buffer hits went from 94,638 to 170 on 18.7 and from 92,786 to 167 on 19.0. These count accesses to cached buffers, including repeated hits, not disk reads or elapsed time.
 
 These are internal operations in a single statement, not extra SQL round trips. The original offset/scan work still exists in the page-first query; what changes is where permission evaluation runs. If this moves beyond the POC, select the authorized page in an inner query (including the existing filter, order and pagination), then project permissions in the outer query. Relation checks should start from those page IDs, and representative `EXPLAIN ANALYZE` plans should confirm the index usage and amount of work. The POC does **not** implement this page boundary.
 
