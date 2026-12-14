@@ -3,14 +3,17 @@ package com.contentgrid.appserver.rest.profile.assembler.hal;
 import com.contentgrid.appserver.rest.profile.assembler.BlueprintLinkRelations;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.List;
+import lombok.EqualsAndHashCode;
 import lombok.NonNull;
 import lombok.Value;
+import org.springframework.hateoas.RepresentationModel;
 import org.springframework.hateoas.server.core.Relation;
 
-public sealed interface ProfileAttributeConstraintRepresentationModel {
+@Relation(collectionRelation = BlueprintLinkRelations.CONSTRAINT_STRING)
+public abstract sealed class ProfileAttributeConstraintRepresentationModel extends RepresentationModel<ProfileAttributeConstraintRepresentationModel> {
 
     @JsonProperty
-    String getType();
+    abstract String getType();
 
     static AllowedValuesConstraintRepresentationModel allowedValues(List<String> values) {
         return new AllowedValuesConstraintRepresentationModel(values);
@@ -45,8 +48,9 @@ public sealed interface ProfileAttributeConstraintRepresentationModel {
     }
 
     @Value
-    @Relation(BlueprintLinkRelations.CONSTRAINT_STRING)
-    class AllowedValuesConstraintRepresentationModel implements ProfileAttributeConstraintRepresentationModel {
+    @EqualsAndHashCode(callSuper = true)
+    @Relation(collectionRelation = BlueprintLinkRelations.CONSTRAINT_STRING)
+    static class AllowedValuesConstraintRepresentationModel extends ProfileAttributeConstraintRepresentationModel {
 
         List<String> values;
 
@@ -57,8 +61,9 @@ public sealed interface ProfileAttributeConstraintRepresentationModel {
     }
 
     @Value
-    @Relation(BlueprintLinkRelations.CONSTRAINT_STRING)
-    class PatternAttributeConstraintRepresentationModel implements ProfileAttributeConstraintRepresentationModel {
+    @EqualsAndHashCode(callSuper = true)
+    @Relation(collectionRelation = BlueprintLinkRelations.CONSTRAINT_STRING)
+    static class PatternAttributeConstraintRepresentationModel extends ProfileAttributeConstraintRepresentationModel {
         String pattern;
 
         @Override
@@ -68,8 +73,9 @@ public sealed interface ProfileAttributeConstraintRepresentationModel {
     }
 
     @Value
-    @Relation(BlueprintLinkRelations.CONSTRAINT_STRING)
-    class FlagConstraintRepresentationModel implements ProfileAttributeConstraintRepresentationModel {
+    @EqualsAndHashCode(callSuper = true)
+    @Relation(collectionRelation = BlueprintLinkRelations.CONSTRAINT_STRING)
+    static class FlagConstraintRepresentationModel extends ProfileAttributeConstraintRepresentationModel {
         String type;
     }
 }

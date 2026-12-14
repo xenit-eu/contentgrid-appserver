@@ -13,14 +13,15 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
+import org.springframework.hateoas.RepresentationModel;
 import org.springframework.hateoas.server.core.Relation;
 
 @Builder
 @Getter
 @AllArgsConstructor(access = AccessLevel.PRIVATE)
 @EqualsAndHashCode
-@Relation(BlueprintLinkRelations.SEARCH_PARAM_STRING)
-public class ProfileSearchParamRepresentationModel {
+@Relation(collectionRelation = BlueprintLinkRelations.SEARCH_PARAM_STRING)
+public class ProfileSearchParamRepresentationModel extends RepresentationModel<ProfileSearchParamRepresentationModel> {
 
     String name;
     @JsonInclude(Include.NON_EMPTY)
