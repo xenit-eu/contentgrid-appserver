@@ -4,6 +4,8 @@ import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.methodOn;
 
 import com.contentgrid.appserver.application.model.Entity;
+import com.contentgrid.appserver.application.model.attributes.Attribute;
+import com.contentgrid.appserver.application.model.relations.Relation;
 import com.contentgrid.appserver.rest.entity.EntityRestController;
 import com.contentgrid.appserver.rest.hal.forms.HalFormsTemplate;
 import com.contentgrid.appserver.rest.hal.links.factory.LinkFactoryProvider.CollectionParameters;
@@ -19,8 +21,8 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class ProfileEntityRepresentationModelAssembler implements RepresentationModelContextAssembler<Entity, ProfileEntityRepresentationModel, AppContext> {
 
-    private final ProfileAttributeRepresentationModelAssembler attributeAssembler;
-    private final ProfileRelationRepresentationModelAssembler relationAssembler;
+    private final RepresentationModelContextAssembler<Attribute, ProfileAttributeRepresentationModel, EntityContext> attributeAssembler;
+    private final RepresentationModelContextAssembler<Relation, ProfileRelationRepresentationModel, AppContext> relationAssembler;
 
     @Override
     public ProfileEntityRepresentationModel toModel(Entity entity, AppContext context) {

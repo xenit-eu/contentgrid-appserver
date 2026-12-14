@@ -19,7 +19,7 @@ import org.springframework.hateoas.server.core.Relation;
 @Builder
 @Getter
 @AllArgsConstructor(access = AccessLevel.PRIVATE)
-@EqualsAndHashCode
+@EqualsAndHashCode(callSuper = true)
 @Relation(collectionRelation = BlueprintLinkRelations.SEARCH_PARAM_STRING)
 public class ProfileSearchParamRepresentationModel extends RepresentationModel<ProfileSearchParamRepresentationModel> {
 

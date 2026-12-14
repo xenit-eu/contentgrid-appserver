@@ -12,7 +12,8 @@ import org.springframework.stereotype.Component;
 
 @Component
 @RequiredArgsConstructor
-public class ProfileRelationRepresentationModelAssembler implements RepresentationModelContextAssembler<Relation, ProfileRelationRepresentationModel, AppContext> {
+public class ProfileRelationRepresentationModelAssembler implements
+        RepresentationModelContextAssembler<Relation, ProfileRelationRepresentationModel, AppContext> {
 
     @Override
     public ProfileRelationRepresentationModel toModel(Relation relation, AppContext context) {
