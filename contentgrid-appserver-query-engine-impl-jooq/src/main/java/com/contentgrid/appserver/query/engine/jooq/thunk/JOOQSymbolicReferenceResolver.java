@@ -123,7 +123,7 @@ class JOOQSymbolicReferenceResolver {
 
         var id = JOOQUtils.resolvePrimaryKey(target.alias(), target.entity());
         var joined = resolver.joinedTables();
-        var rows = DSL.select(id, highlight.marked())
+        var rows = DSL.selectDistinct(id, highlight.marked())
                 .from(joined.table())
                 // Without the match, all related rows would be listed: exact and full-text highlights also mark
                 // values that don't match
