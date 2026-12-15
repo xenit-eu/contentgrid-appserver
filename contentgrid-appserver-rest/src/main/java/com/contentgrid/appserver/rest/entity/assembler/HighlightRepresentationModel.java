@@ -75,8 +75,8 @@ public class HighlightRepresentationModel extends RepresentationModel<HighlightR
     }
 
     /**
-     * The spec's property object; {@code property} is only present for relations, describing the matched property of
-     * the related entity.
+     * The spec's property object; {@code property} describes the matched property of the related entity for a
+     * relation, or the matched sub-attribute for a composite attribute.
      */
     public record Property(
             String type,
@@ -86,7 +86,8 @@ public class HighlightRepresentationModel extends RepresentationModel<HighlightR
 
         static Property from(HighlightProperty property) {
             return switch (property) {
-                case AttributeProperty attribute -> new Property("attribute", attribute.name().getValue(), null);
+                case AttributeProperty attribute -> new Property("attribute", attribute.name().getValue(),
+                        attribute.property() == null ? null : from(attribute.property()));
                 case ContentProperty content -> new Property("content", content.name().getValue(), null);
                 case RelationProperty relation ->
                         new Property("relation", relation.name().getValue(), from(relation.property()));

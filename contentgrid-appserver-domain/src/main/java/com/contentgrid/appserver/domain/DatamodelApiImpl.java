@@ -263,10 +263,15 @@ public class DatamodelApiImpl implements DatamodelApi, EntityLinkApi {
 
     private HighlightProperty toHighlightProperty(PropertyPath.ResolvesToAttribute path) {
         return switch (path) {
-            case AttributePath attributePath -> new HighlightProperty.AttributeProperty(attributePath.getFirst());
+            case AttributePath attributePath -> toAttributeProperty(attributePath);
             case CompositeRelationPath.CompositeRelationPathToAttribute relationPath ->
                 new HighlightProperty.RelationProperty(relationPath.getFirst(), toHighlightProperty(relationPath.getRest()));
         };
+    }
+
+    private HighlightProperty.AttributeProperty toAttributeProperty(AttributePath path) {
+        var rest = path.getRest();
+        return new HighlightProperty.AttributeProperty(path.getFirst(), rest == null ? null : toAttributeProperty(rest));
     }
 
     private OffsetData convertPaginationToOffset(@NonNull EncodedCursorPagination encodedPagination, EntityName entityName, Map<String, List<String>> params) {

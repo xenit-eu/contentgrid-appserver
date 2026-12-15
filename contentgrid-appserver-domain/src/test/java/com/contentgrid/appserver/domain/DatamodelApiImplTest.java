@@ -53,6 +53,8 @@ import com.contentgrid.appserver.application.model.links.UriTemplateDefinition.E
 import com.contentgrid.appserver.application.model.links.UriTemplateDefinition.SimpleUriTemplateDefinition;
 import com.contentgrid.appserver.application.model.propertypath.CompositeAttributePath;
 import com.contentgrid.appserver.application.model.propertypath.PropertyPath;
+import com.contentgrid.appserver.application.model.searchfilters.AttributeSearchFilter;
+import com.contentgrid.appserver.application.model.searchfilters.AttributeSearchFilter.Operation;
 import com.contentgrid.appserver.application.model.propertypath.SimpleAttributePath;
 import com.contentgrid.appserver.application.model.propertypath.SimpleRelationPath;
 import com.contentgrid.appserver.application.model.relations.ManyToOneRelation;
@@ -2154,6 +2156,45 @@ class DatamodelApiImplTest {
                             new HighlightProperty.RelationProperty(RelationName.of("friends"),
                                     new HighlightProperty.AttributeProperty(PERSON_NAME.getName())),
                             true, CONTEXTS)
+            );
+        }
+
+        @Test
+        void mapsHighlightOnCompositeAttributeToFullPath() {
+            var modifierPrefix = FilterName.of("audit_metadata.last_modified_by.name~prefix");
+            var document = Entity.builder()
+                    .name(EntityName.of("document"))
+                    .table(TableName.of("document"))
+                    .pathSegment(PathSegmentName.of("documents"))
+                    .linkName(LinkName.of("documents"))
+                    .attribute(INVOICE_AUDIT_METADATA)
+                    .searchFilter(AttributeSearchFilter.builder()
+                            .operation(Operation.PREFIX)
+                            .name(modifierPrefix)
+                            .attributePath(PropertyPath.toAttribute(INVOICE_AUDIT_METADATA.getName(),
+                                    AttributeName.of("last_modified_by"), AttributeName.of("name")))
+                            .build())
+                    .build();
+            var application = Application.builder()
+                    .name(ApplicationName.of("composite-highlight-application"))
+                    .entity(document)
+                    .build();
+            var id = EntityId.of(UUID.randomUUID());
+            mockFindAll(SliceData.builder()
+                    .entity(EntityData.builder().name(document.getName()).id(id).build())
+                    .highlight(id, List.of(new HighlightResult(modifierPrefix, false, CONTEXTS)))
+                    .build());
+
+            var result = datamodelApi.findAll(application, document,
+                    Map.of(modifierPrefix.getValue(), List.of("al")),
+                    new EncodedCursorPagination(null, 20, SortData.unsorted()), HIGHLIGHT, AuthorizationContext.allowAll());
+
+            assertThat(result.getHighlights().get(id)).containsExactly(
+                    new EntityHighlight(modifierPrefix,
+                            new HighlightProperty.AttributeProperty(INVOICE_AUDIT_METADATA.getName(),
+                                    new HighlightProperty.AttributeProperty(AttributeName.of("last_modified_by"),
+                                            new HighlightProperty.AttributeProperty(AttributeName.of("name")))),
+                            false, CONTEXTS)
             );
         }
 

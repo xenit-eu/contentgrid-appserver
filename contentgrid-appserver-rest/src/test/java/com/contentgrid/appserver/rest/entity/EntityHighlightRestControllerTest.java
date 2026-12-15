@@ -1,5 +1,6 @@
 package com.contentgrid.appserver.rest.entity;
 
+import static com.contentgrid.appserver.application.model.fixtures.ModelTestFixtures.INVOICE_AUDIT_METADATA;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.is;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -77,6 +78,7 @@ class EntityHighlightRestControllerTest {
             .linkName(LinkName.of("documents"))
             .primaryKey(DOCUMENT_ID)
             .attribute(DOCUMENT_TITLE)
+            .attribute(INVOICE_AUDIT_METADATA)
             .searchFilter(FullTextSearchAttributeSearchFilter.builder()
                     .name(FilterName.of("title~fts"))
                     .attribute(DOCUMENT_TITLE)
@@ -91,6 +93,12 @@ class EntityHighlightRestControllerTest {
                     .operation(Operation.PREFIX)
                     .name(FilterName.of("title~prefix"))
                     .attribute(DOCUMENT_TITLE)
+                    .build())
+            .searchFilter(AttributeSearchFilter.builder()
+                    .operation(Operation.PREFIX)
+                    .name(FilterName.of("audit_metadata.last_modified_by.name~prefix"))
+                    .attributePath(PropertyPath.toAttribute(INVOICE_AUDIT_METADATA.getName(),
+                            AttributeName.of("last_modified_by"), AttributeName.of("name")))
                     .build())
             .build();
 
@@ -251,5 +259,23 @@ class EntityHighlightRestControllerTest {
                 .andExpect(jsonPath("$._embedded.item[0]._embedded['cg:highlight'][0]._embedded['cg:match-context'].length()", is(1)))
                 .andExpect(jsonPath("$._embedded.item[0]._embedded['cg:highlight'][0]._embedded['cg:match-context'][0].context", is("The quick brown fox")))
                 .andExpect(jsonPath("$._embedded.item[0]._embedded['cg:highlight'][0]._embedded['cg:match-context'][0]._links['cg:context-item'].href", is(foxUrl)));
+    }
+
+    @Test
+    @WithMockJwt(name = "Alice")
+    void searchOnCompositeAttributeWithIncludeHighlight_describesFullPath() throws Exception {
+        mockMvc.perform(get("/documents").queryParam("audit_metadata.last_modified_by.name~prefix", "al")
+                        .queryParam("_include", "highlight")
+                        .accept(MediaTypes.HAL_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$._embedded.item.length()", is(2)))
+                .andExpect(jsonPath("$._embedded.item[0]._embedded['cg:highlight'][0].property.type", is("attribute")))
+                .andExpect(jsonPath("$._embedded.item[0]._embedded['cg:highlight'][0].property.name", is("audit_metadata")))
+                .andExpect(jsonPath("$._embedded.item[0]._embedded['cg:highlight'][0].property.property.type", is("attribute")))
+                .andExpect(jsonPath("$._embedded.item[0]._embedded['cg:highlight'][0].property.property.name", is("last_modified_by")))
+                .andExpect(jsonPath("$._embedded.item[0]._embedded['cg:highlight'][0].property.property.property.type", is("attribute")))
+                .andExpect(jsonPath("$._embedded.item[0]._embedded['cg:highlight'][0].property.property.property.name", is("name")))
+                .andExpect(jsonPath("$._embedded.item[0]._embedded['cg:highlight'][0].property.property.property.property").doesNotExist())
+                .andExpect(jsonPath("$._embedded.item[0]._embedded['cg:highlight'][0]._embedded['cg:match-context'][0].context", is("Alice")));
     }
 }
