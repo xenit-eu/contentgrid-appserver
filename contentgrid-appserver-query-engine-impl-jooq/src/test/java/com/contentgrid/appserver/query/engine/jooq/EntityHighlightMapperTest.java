@@ -19,8 +19,8 @@ import java.util.Map;
 import java.util.SequencedMap;
 import java.util.UUID;
 import org.jooq.Field;
-import org.jooq.JSONB;
-import org.jooq.JSONFormat;
+import org.jooq.Record2;
+import org.jooq.Result;
 import org.jooq.SQLDialect;
 import org.jooq.impl.DSL;
 import org.jooq.impl.SQLDataType;
@@ -47,12 +47,12 @@ class EntityHighlightMapperTest {
         return HIGHLIGHT_START + word + HIGHLIGHT_STOP;
     }
 
-    // Related rows, as the query sends them
-    private static JSONB rows(SequencedMap<UUID, String> rows) {
+    // Related rows, as jOOQ returns the multiset
+    private static Result<Record2<UUID, String>> rows(SequencedMap<UUID, String> rows) {
         var dsl = DSL.using(SQLDialect.POSTGRES);
         var result = dsl.newResult(ID, TEXT);
         rows.forEach((id, text) -> result.add(dsl.newRecord(ID, TEXT).values(id, text)));
-        return JSONB.valueOf(result.formatJSON(JSONFormat.DEFAULT_FOR_RESULTS.header(false)));
+        return result;
     }
 
     private static Map<String, Object> columns(Object first) {

@@ -131,7 +131,10 @@ public class JOOQQueryEngine implements QueryEngine {
 
         var condition = RESOLVER.resolveExpression(expression, context);
         // Build inner query, highlights are built on top of it
-        var inner = dslContext.selectFrom(table)
+        // Typed fields, so that the outer query knows its columns and jOOQ decodes the highlight multisets.
+        // The relation columns are what highlights over relations correlate on.
+        var inner = dslContext.select(JOOQUtils.resolveAttributeAndRelationFields(application, entity))
+                .from(table)
                 .where(condition)
                 .orderBy(orderBy)
                 .offset(offsetAndLimit.offset())
@@ -161,7 +164,7 @@ public class JOOQQueryEngine implements QueryEngine {
         } else {
             // The resolved columns are qualified with the root alias, so the page subquery has to have this same alias
             var pageTable = inner.asTable(DSL.name(highlightContext.getRootAlias().getValue()));
-            results = dslContext.select(pageTable.asterisk())
+            results = dslContext.select(pageTable.fields())
                     .select(highlightFields)
                     .from(pageTable)
                     .orderBy(orderBy)// Repeated, since the order of the subquery is not guaranteed to be preserved

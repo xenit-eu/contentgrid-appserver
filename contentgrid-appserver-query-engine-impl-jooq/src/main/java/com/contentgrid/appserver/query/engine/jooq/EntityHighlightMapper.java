@@ -13,17 +13,12 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import lombok.experimental.UtilityClass;
-import org.jooq.DSLContext;
-import org.jooq.JSONB;
 import org.jooq.Result;
-import org.jooq.SQLDialect;
-import org.jooq.impl.DSL;
 
 @UtilityClass
 public class EntityHighlightMapper {
 
     private static final String HIGHLIGHT_COLUMN_ALIAS_BASE = "_hl_";
-    private static final DSLContext JSON_READER = DSL.using(SQLDialect.POSTGRES);
 
     static final int MAX_CONTEXTS = 5;
     // One more related row than can be shown, to know whether more matched
@@ -53,9 +48,7 @@ public class EntityHighlightMapper {
             var contexts = new ArrayList<MatchContext>();
             boolean truncated = switch (data.get(column.alias())) {
                 case String marked -> parse(marked).map(text -> addWindows(contexts, text, null)).orElse(false);
-                // The page is selected with *, so jOOQ reads the multiset as the JSONB it is sent as, not as a Result
-                case JSONB rows -> addRelatedWindows(contexts, JSON_READER.fetchFromJSON(rows.data()),
-                        column.relatedEntity());
+                case Result<?> rows -> addRelatedWindows(contexts, rows, column.relatedEntity());
                 // The attribute value is null
                 case null, default -> false;
             };
