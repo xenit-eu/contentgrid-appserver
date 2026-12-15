@@ -24,7 +24,6 @@ import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.CorsProcessor;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.handler.HandlerMethodMappingNamingStrategy;
-import org.springframework.web.servlet.handler.RequestMatchResult;
 import org.springframework.web.servlet.mvc.method.RequestMappingInfo;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import org.springframework.web.util.UrlPathHelper;
@@ -168,14 +167,5 @@ public class DynamicDispatchApplicationHandlerMapping extends RequestMappingHand
             return handler;
         }
         return super.getHandlerInternal(request);
-    }
-
-    @Override
-    public RequestMatchResult match(HttpServletRequest request, String pattern) {
-        var match = resolveHandlerMapping(request).match(request, pattern);
-        if (match != null) {
-            return match;
-        }
-        return super.match(request, pattern);
     }
 }
