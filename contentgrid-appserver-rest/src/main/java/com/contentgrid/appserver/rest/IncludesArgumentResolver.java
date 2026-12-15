@@ -14,6 +14,7 @@ import org.springframework.web.method.support.HandlerMethodArgumentResolver;
 import org.springframework.web.method.support.ModelAndViewContainer;
 import org.springframework.web.util.UriComponentsBuilder;
 
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -32,10 +33,9 @@ public class IncludesArgumentResolver implements HandlerMethodArgumentResolver, 
     @Override
     public @Nullable Object resolveArgument(MethodParameter parameter, @Nullable ModelAndViewContainer mavContainer,
                                             NativeWebRequest webRequest, @Nullable WebDataBinderFactory binderFactory) throws Exception {
-        Set<Include> includes = webRequest.getParameterMap().entrySet()
-                .stream()
-                .filter(e -> e.getKey().equals(INCLUDE_NAME))
-                .flatMap(e -> Stream.of(e.getValue()))
+        String[] includeValues = webRequest.getParameterValues(INCLUDE_NAME);
+        if (includeValues == null) return Includes.none();
+        Set<Include> includes = Arrays.stream(includeValues)
                 .map(this::parseInclude)
                 .collect(Collectors.toUnmodifiableSet());
 
