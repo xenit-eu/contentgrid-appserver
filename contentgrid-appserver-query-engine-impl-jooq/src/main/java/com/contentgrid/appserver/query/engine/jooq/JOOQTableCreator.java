@@ -123,7 +123,6 @@ public class JOOQTableCreator implements TableCreator {
         for (var language : languages) {
             var config = DSL.name("extensions", JOOQUtils.headlineConfigName(language));
             var builtIn = language.toLowerCase(Locale.ROOT);
-            // Another application on the same database may have created it already
             dslContext.execute(DSL.sql("DROP TEXT SEARCH CONFIGURATION IF EXISTS {0};", config));
             dslContext.execute(DSL.sql("CREATE TEXT SEARCH CONFIGURATION {0} (COPY = {1});",
                     config, DSL.name("pg_catalog", builtIn)));
