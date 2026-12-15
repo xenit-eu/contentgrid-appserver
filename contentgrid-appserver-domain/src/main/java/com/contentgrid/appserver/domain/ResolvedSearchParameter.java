@@ -3,7 +3,7 @@ package com.contentgrid.appserver.domain;
 import com.contentgrid.appserver.application.model.propertypath.PropertyPath;
 import com.contentgrid.appserver.application.model.values.FilterName;
 import com.contentgrid.thunx.predicates.model.ThunkExpression;
-import org.jspecify.annotations.NonNull;
+import lombok.NonNull;
 
 /**
  * A fully resolved search parameter
