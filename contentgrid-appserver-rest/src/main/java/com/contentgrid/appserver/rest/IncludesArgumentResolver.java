@@ -14,6 +14,7 @@ import org.springframework.web.method.support.HandlerMethodArgumentResolver;
 import org.springframework.web.method.support.ModelAndViewContainer;
 import org.springframework.web.util.UriComponentsBuilder;
 
+import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -43,7 +44,7 @@ public class IncludesArgumentResolver implements HandlerMethodArgumentResolver, 
 
     private Include parseInclude(String s) {
         try {
-            return Include.valueOf(s.toUpperCase());
+            return Include.valueOf(s.toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException e) {
             throw new InvalidIncludesParameterException(INCLUDE_NAME, s, "Value must be one of: 'highlight'");
         }
@@ -64,7 +65,7 @@ public class IncludesArgumentResolver implements HandlerMethodArgumentResolver, 
         // Put the original 'includes' parameter back on the uri.
         builder.replaceQueryParam(INCLUDE_NAME, includes.getIncludes()
                 .stream()
-                .map(i -> i.toString().toLowerCase())
+                .map(i -> i.toString().toLowerCase(Locale.ROOT))
                 .toList()
         );
     }
