@@ -2,6 +2,7 @@ package com.contentgrid.appserver.domain;
 
 import com.contentgrid.appserver.application.model.Application;
 import com.contentgrid.appserver.application.model.Entity;
+import com.contentgrid.appserver.application.model.HasAttributes;
 import com.contentgrid.appserver.application.model.attributes.Attribute;
 import com.contentgrid.appserver.application.model.attributes.CompositeAttribute;
 import com.contentgrid.appserver.application.model.attributes.MultivalueAttribute;
@@ -15,6 +16,7 @@ import com.contentgrid.appserver.application.model.searchfilters.FullTextSearchA
 import com.contentgrid.appserver.application.model.searchfilters.SearchFilter;
 import com.contentgrid.appserver.application.model.propertypath.AttributePath;
 import com.contentgrid.appserver.application.model.propertypath.PropertyPathResolver;
+import com.contentgrid.appserver.application.model.propertypath.PropertyPathResolver.AttributeResolutionResult;
 import com.contentgrid.appserver.application.model.values.FilterName;
 import com.contentgrid.appserver.application.model.propertypath.PropertyPath;
 import com.contentgrid.appserver.domain.data.type.DataType;
@@ -65,9 +67,9 @@ public class ThunkExpressionGenerator {
 
                 // currently only handle attribute search filters
                 if (searchFilter instanceof BaseAttributeSearchFilter attributeSearchFilter) {
-                    var attribute = application.getPropertyPathResolver()
-                            .resolveAttribute(entity.getName(), attributeSearchFilter.getAttributePath())
-                            .getAttribute();
+                    var resolution = application.getPropertyPathResolver()
+                            .resolveAttribute(entity.getName(), attributeSearchFilter.getAttributePath());
+                    var attribute = resolution.getAttribute();
                     List<Scalar<?>> parsedValues = new ArrayList<>();
 
                     for (String value : entry.getValue()) {
@@ -87,7 +89,8 @@ public class ThunkExpressionGenerator {
                         resolvedParameters.add(new ResolvedSearchParameter(searchFilter.getName(),
                                 attributeSearchFilter.getAttributePath(),
                                 expression,
-                                attributeSearchFilter.supportsHighlighting(attribute))
+                                attributeSearchFilter.supportsHighlighting(attribute)
+                                        && !isIgnored(application, resolution))
                         );
                     }
                 }
@@ -95,6 +98,23 @@ public class ThunkExpressionGenerator {
         });
         collector.rethrow();
         return resolvedParameters;
+    }
+
+    /**
+     * Whether the resolved attribute or any composite attribute containing it is ignored
+     */
+    private static boolean isIgnored(Application application, AttributeResolutionResult resolution) {
+        HasAttributes container = application.getRequiredEntityByName(resolution.getEntityName());
+        for (var path = resolution.getPath(); path != null; path = path.getRest()) {
+            var attribute = container.getAttributeByName(path.getFirst()).orElseThrow();
+            if (attribute.isIgnored()) {
+                return true;
+            }
+            if (attribute instanceof CompositeAttribute composite) {
+                container = composite;
+            }
+        }
+        return false;
     }
 
     static ThunkExpression<Boolean> conjunction(List<ResolvedSearchParameter> resolvedParameters) {
