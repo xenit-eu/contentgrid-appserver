@@ -133,7 +133,8 @@ public class JOOQQueryEngine implements QueryEngine {
         // Build inner query, highlights are built on top of it
         // Typed fields, so that the outer query knows its columns and jOOQ decodes the highlight multisets.
         // The relation columns are what highlights over relations correlate on.
-        var inner = dslContext.select(JOOQUtils.resolveAttributeAndRelationFields(application, entity))
+        var entityFields = JOOQUtils.resolveAttributeAndRelationFields(application, entity);
+        var inner = dslContext.select(entityFields)
                 .from(table)
                 .where(condition)
                 .orderBy(orderBy)
@@ -146,15 +147,23 @@ public class JOOQQueryEngine implements QueryEngine {
         // Collect all fields with highlighting (and give them a unique alias)
         var highlightFields = new ArrayList<Field<?>>();
         var highlightColumns = new ArrayList<EntityHighlightMapper.HighlightColumn>();
-        for (int i = 0; i < highlights.size(); i++) {
-            var highlight = highlights.get(i);
-            var highlightAlias = EntityHighlightMapper.highlightAlias(i);
-            RESOLVER.resolveHighlight(highlight.match(), highlightContext, EntityHighlightMapper.MAX_RELATED_ROWS)
-                    .ifPresent(resolved -> {
-                        highlightFields.add(resolved.field().as(highlightAlias));
-                        highlightColumns.add(new EntityHighlightMapper.HighlightColumn(
-                                highlightAlias, highlight.filter(), resolved.relatedEntity()));
-                    });
+        // The aliases share the result row with the entity columns, which may themselves be named like an alias
+        var usedNames = Arrays.stream(entityFields).map(Field::getName)
+                .collect(Collectors.toCollection(HashSet::new));
+        int aliasIndex = 0;
+        for (var highlight : highlights) {
+            var resolved = RESOLVER.resolveHighlight(highlight.match(), highlightContext,
+                    EntityHighlightMapper.MAX_RELATED_ROWS);
+            if (resolved.isEmpty()) {
+                continue;
+            }
+            String highlightAlias;
+            do {
+                highlightAlias = EntityHighlightMapper.highlightAlias(aliasIndex++);
+            } while (!usedNames.add(highlightAlias));
+            highlightFields.add(resolved.get().field().as(highlightAlias));
+            highlightColumns.add(new EntityHighlightMapper.HighlightColumn(
+                    highlightAlias, highlight.filter(), resolved.get().relatedEntity()));
         }
 
         List<Map<String, Object>> results;
