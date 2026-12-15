@@ -1,7 +1,6 @@
 package com.contentgrid.appserver.query.engine.jooq.thunk;
 
 import static com.contentgrid.appserver.query.engine.jooq.JOOQUtils.generateFTSCondition;
-import static java.util.Locale.ENGLISH;
 
 import com.contentgrid.appserver.application.model.Application;
 import com.contentgrid.appserver.application.model.Entity;

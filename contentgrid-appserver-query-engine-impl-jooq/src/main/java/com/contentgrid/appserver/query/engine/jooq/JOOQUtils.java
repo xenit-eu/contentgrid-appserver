@@ -230,9 +230,7 @@ public class JOOQUtils {
      */
     public static Field<String> prefixHighlight(@NonNull Field<String> column, @NonNull List<Field<String>> prefixes) {
         var normalizedColumn = prefixSearchNormalize(column);
-        // Takes the length of the un-normalized prefix, assuming normalization keeps the length.
-        // It doesn't for e.g. "æ" -> "ae", which shifts the highlight by a character.
-        // This is something we'll just accept for now, but may want to fix eventually.
+        // Known limitation: assumes normalization keeps the length, so e.g. "æ" -> "ae" shifts the highlight
         var lengths = prefixes.stream()
                 .<Field<Integer>>map(p -> DSL.when(normalizedColumn.startsWith(prefixSearchNormalize(p)), DSL.length(p)))
                 .toList();
