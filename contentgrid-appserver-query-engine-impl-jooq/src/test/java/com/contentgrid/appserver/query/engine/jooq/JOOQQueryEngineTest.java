@@ -102,7 +102,7 @@ import com.contentgrid.thunx.predicates.model.SymbolicReference;
 import com.contentgrid.thunx.predicates.model.ThunkExpression;
 import com.contentgrid.thunx.predicates.model.Variable;
 import com.fasterxml.uuid.Generators;
-import com.fasterxml.uuid.impl.TimeBasedEpochRandomGenerator;
+import com.fasterxml.uuid.impl.TimeBasedEpochGenerator;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -115,6 +115,7 @@ import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Stream;
 import org.assertj.core.api.InstanceOfAssertFactories;
+import org.jooq.Allow;
 import org.jooq.DSLContext;
 import org.jooq.impl.DSL;
 import org.junit.jupiter.api.AfterEach;
@@ -124,6 +125,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
@@ -440,7 +442,8 @@ class JOOQQueryEngineTest {
             .relation(PERSON_ADDRESSES)
             .build();
 
-    private static final TimeBasedEpochRandomGenerator UUID_GENERATOR = Generators.timeBasedEpochRandomGenerator();
+    // Monotonic, so the ids sort in the order they are declared
+    private static final TimeBasedEpochGenerator UUID_GENERATOR = Generators.timeBasedEpochGenerator();
 
     private static final EntityId ALICE_ID = EntityId.of(UUID_GENERATOR.generate());
     private static final EntityId BOB_ID = EntityId.of(UUID_GENERATOR.generate());
@@ -962,6 +965,43 @@ class JOOQQueryEngineTest {
                 new HighlightResult(PRODUCT_DESCRIPTION_FTS.getName(), false, List.of(
                         new MatchContext("test description to be queried", 0, null,
                                 List.of(new Range(5, 16), new Range(23, 30)), null)
+                ))
+        )));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"cafe", "café"})
+    void findAllFullTextSearchWithHighlightsIgnoresAccents(String value) {
+        var description = "Café Central, the café near the station";
+        dslContext.update(DSL.table(DSL.name("product")))
+                .set(DSL.field(DSL.name("description"), String.class), description)
+                .where(DSL.field(DSL.name("id"), UUID.class).eq(PRODUCT2_ID.getValue()))
+                .execute();
+        var expression = productDescriptionFts(value);
+        var highlights = List.of(new HighlightData(PRODUCT_DESCRIPTION_FTS.getName(), expression));
+
+        var slice = queryEngine.findAll(APPLICATION, PRODUCT, expression, null, DEFAULT_PAGE_DATA, highlights);
+
+        assertThat(slice.getHighlights()).containsExactly(Map.entry(PRODUCT2_ID, List.of(
+                new HighlightResult(PRODUCT_DESCRIPTION_FTS.getName(), false, List.of(
+                        new MatchContext(description, 0, null, List.of(new Range(0, 4), new Range(18, 22)), null)
+                ))
+        )));
+    }
+
+    @Test
+    @Allow.PlainSQL
+    void findAllFullTextSearchWithHighlightsWithoutAccentInsensitiveConfig() {
+        dslContext.execute(DSL.sql("DROP TEXT SEARCH CONFIGURATION {0};",
+                DSL.name("extensions", JOOQUtils.headlineConfigName("English"))));
+        var expression = productDescriptionFts("query");
+        var highlights = List.of(new HighlightData(PRODUCT_DESCRIPTION_FTS.getName(), expression));
+
+        var slice = queryEngine.findAll(APPLICATION, PRODUCT, expression, null, DEFAULT_PAGE_DATA, highlights);
+
+        assertThat(slice.getHighlights()).containsExactly(Map.entry(PRODUCT1_ID, List.of(
+                new HighlightResult(PRODUCT_DESCRIPTION_FTS.getName(), false, List.of(
+                        new MatchContext("test description to be queried", 0, null, List.of(new Range(23, 30)), null)
                 ))
         )));
     }

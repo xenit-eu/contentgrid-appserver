@@ -25,8 +25,10 @@ import org.jooq.Allow;
 import org.jooq.Condition;
 import org.jooq.DataType;
 import org.jooq.Field;
+import org.jooq.SQLDialect;
 import org.jooq.Table;
 import org.jooq.impl.DSL;
+import org.jooq.impl.DefaultDataType;
 import org.jooq.impl.SQLDataType;
 
 @UtilityClass
@@ -35,6 +37,12 @@ public class JOOQUtils {
     private static final DataType<String[]> TEXT_ARRAY = SQLDataType.CLOB.getArrayDataType();
 
     private static final DataType<Object> TSQUERY = SQLDataType.OTHER;
+
+    private static final DataType<Object> REGCONFIG = new DefaultDataType<>(SQLDialect.POSTGRES, SQLDataType.OTHER, "regconfig");
+
+    private static final DataType<Object> REGNAMESPACE = new DefaultDataType<>(SQLDialect.POSTGRES, SQLDataType.OTHER, "regnamespace");
+
+    private static final String EXTENSIONS_SCHEMA = "extensions";
 
     public static final char HIGHLIGHT_START = '\u0002';
     public static final char HIGHLIGHT_STOP = '\u0003';
@@ -185,7 +193,27 @@ public class JOOQUtils {
                                          @NonNull List<Field<String>> values,
                                          @NonNull String language) {
         return DSL.function(DSL.name("ts_headline"), SQLDataType.CLOB,
-                DSL.inline(language), column, anyOfTsquery(values, language), DSL.inline(HEADLINE_OPTIONS));
+                headlineConfig(language), column, anyOfTsquery(values, language), DSL.inline(HEADLINE_OPTIONS));
+    }
+
+    /**
+     * The name of the text search configuration, in the extensions schema, that highlights full-text matches in
+     * the given language regardless of accents.
+     */
+    public static @NonNull String headlineConfigName(@NonNull String language) {
+        return "contentgrid_" + language.toLowerCase(Locale.ROOT);
+    }
+
+    private static Field<Object> headlineConfig(String language) {
+        var oid = DSL.field(DSL.name("oid"));
+        var cfgNamespace = DSL.field(DSL.name("cfgnamespace"));
+        var cfgName = DSL.field(DSL.name("cfgname"), String.class);
+        var accentInsensitive = DSL.field(DSL.select(DSL.cast(oid, REGCONFIG))
+                .from(DSL.table(DSL.name("pg_catalog", "pg_ts_config")))
+                .where(cfgNamespace.eq(DSL.cast(DSL.inline(EXTENSIONS_SCHEMA), REGNAMESPACE)))
+                .and(cfgName.eq(DSL.inline(headlineConfigName(language)))));
+        // Without the accent-insensitive configuration, accented words are not highlighted
+        return DSL.coalesce(accentInsensitive, DSL.cast(DSL.inline(language), REGCONFIG));
     }
 
     /**
