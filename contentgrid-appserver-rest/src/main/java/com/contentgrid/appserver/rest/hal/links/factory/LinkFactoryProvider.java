@@ -64,7 +64,7 @@ public class LinkFactoryProvider {
          * @return Default collection parameters (no search parameters, no cursor and no additional metadata includes)
          */
         public static CollectionParameters defaults() {
-            return new CollectionParameters(new LinkedMultiValueMap<>(), null, null);
+            return new CollectionParameters(new LinkedMultiValueMap<>(), null, Includes.none());
         }
 
         @NonNull
@@ -72,6 +72,7 @@ public class LinkFactoryProvider {
 
         private final EncodedCursorPagination cursor;
 
+        @NonNull
         private final Includes includes;
 
         public CollectionParameters withModifiedSearchParams(@NonNull Consumer<MultiValueMap<String, String>> modifier) {
