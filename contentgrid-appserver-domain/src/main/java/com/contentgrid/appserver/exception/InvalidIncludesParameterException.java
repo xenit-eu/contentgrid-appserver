@@ -13,7 +13,7 @@ public class InvalidIncludesParameterException extends RuntimeException {
     private final String detail;
 
     public InvalidIncludesParameterException(String parameter, String value, String detail) {
-        super("Pagination parameter '%s'='%s' is invalid: %s".formatted(parameter, value, detail));
+        super("Includes parameter '%s'='%s' is invalid: %s".formatted(parameter, value, detail));
         this.parameter = parameter;
         this.value = value;
         this.detail = detail;

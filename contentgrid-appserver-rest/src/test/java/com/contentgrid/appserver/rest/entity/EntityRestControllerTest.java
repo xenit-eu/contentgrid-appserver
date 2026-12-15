@@ -1657,9 +1657,10 @@ class EntityRestControllerTest {
                     .andExpect(ProblemDetailsMockMvcMatchers.problemDetails()
                             .withStatusCode(HttpStatus.BAD_REQUEST)
                             .withType("https://contentgrid.cloud/problems/invalid-query-parameter/includes")
-                            .withTitle("Includes query parameter has an invalid format")
+                            .withTitle("Includes query parameter is invalid")
+                            .withDetail("Query parameter '_include' is not valid: Value must be one of: 'highlight'")
                             .withField("query_parameter", "_include")
-                            .withField("format_error", f -> assertThat(f).isNotNull())
+                            .withField("format_error", "Value must be one of: 'highlight'")
                     );
         }
     }
