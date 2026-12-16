@@ -302,6 +302,12 @@ class ProfileRestControllerTest {
                                     many_source_per_target: true,
                                     many_target_per_source: false,
                                     required: true,
+                                    _embedded: {
+                                        "blueprint:search-param": [{
+                                            name: "customer~eq",
+                                            type: "exact-match"
+                                        }]
+                                    },
                                     _links: {
                                         "blueprint:target-entity": {
                                             href: "http://localhost/profile/persons"
@@ -422,6 +428,9 @@ class ProfileRestControllerTest {
                                         options: {
                                             inline: ["confidential", "public", "secret"]
                                         }
+                                    }, {
+                                        name: "customer~eq",
+                                        type: "text"
                                     }, {
                                         name: "customer.name~prefix",
                                         type: "text"

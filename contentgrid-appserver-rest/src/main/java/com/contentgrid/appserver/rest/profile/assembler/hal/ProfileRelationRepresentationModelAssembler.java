@@ -1,11 +1,14 @@
 package com.contentgrid.appserver.rest.profile.assembler.hal;
 
+import com.contentgrid.appserver.application.model.propertypath.PropertyPath;
 import com.contentgrid.appserver.application.model.relations.ManyToManyRelation;
 import com.contentgrid.appserver.application.model.relations.ManyToOneRelation;
 import com.contentgrid.appserver.application.model.relations.OneToManyRelation;
 import com.contentgrid.appserver.application.model.relations.Relation;
 import com.contentgrid.appserver.application.model.relations.flags.HiddenEndpointFlag;
+import com.contentgrid.appserver.application.model.searchfilters.SearchFilter;
 import com.contentgrid.appserver.rest.profile.assembler.BlueprintLinkRelations;
+import com.contentgrid.hateoas.spring.server.RepresentationModelContextAssembler;
 import lombok.RequiredArgsConstructor;
 import org.springframework.hateoas.CollectionModel;
 import org.springframework.stereotype.Component;
@@ -13,10 +16,12 @@ import org.springframework.stereotype.Component;
 @Component
 @RequiredArgsConstructor
 public class ProfileRelationRepresentationModelAssembler extends
-        FilteredRepresentationModelContextAssembler<Relation, ProfileRelationRepresentationModel, AppContext> {
+        FilteredRepresentationModelContextAssembler<Relation, ProfileRelationRepresentationModel, EntityContext> {
+
+    private final RepresentationModelContextAssembler<SearchFilter, ProfileSearchParamRepresentationModel, EntityContext> searchParamAssembler;
 
     @Override
-    public ProfileRelationRepresentationModel toModel(Relation relation, AppContext context) {
+    public ProfileRelationRepresentationModel toModel(Relation relation, EntityContext context) {
         var sourceEndPoint = relation.getSourceEndPoint();
         if (sourceEndPoint.hasFlag(HiddenEndpointFlag.class)) {
             // ignore hidden endpoints
@@ -34,6 +39,7 @@ public class ProfileRelationRepresentationModelAssembler extends
                 .manySourcePerTarget(isManySourcePerTarget)
                 .manyTargetPerSource(isManyTargetPerSource)
                 .required(sourceEndPoint.isRequired())
+                .searchParams(searchParamAssembler.toCollectionModel(context.entity().getSearchFilters(), context.withProperty(PropertyPath.of(sourceEndPoint.getName()))))
                 .build();
 
         relationModel.add(
@@ -47,7 +53,7 @@ public class ProfileRelationRepresentationModelAssembler extends
 
     @Override
     public CollectionModel<ProfileRelationRepresentationModel> toCollectionModel(Iterable<? extends Relation> entities,
-            AppContext context) {
+            EntityContext context) {
         return super.toCollectionModel(entities, context).withFallbackType(ProfileRelationRepresentationModel.class);
     }
 }
