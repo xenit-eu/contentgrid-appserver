@@ -535,6 +535,10 @@ class HalFormsTemplateGeneratorTest {
                     assertThat(contentFts.getName()).isEqualTo("content~fts");
                     assertThat(contentFts.getType()).isEqualTo(HtmlInputType.TEXT_VALUE);
                 },
+                fts -> {
+                    assertThat(fts.getName()).isEqualTo("~fts");
+                    assertThat(fts.getType()).isEqualTo(HtmlInputType.TEXT_VALUE);
+                },
                 sort -> {
                     assertThat(sort.getName()).isEqualTo(EncodedCursorPaginationHandlerMethodArgumentResolver.SORT_NAME);
                     assertThat(sort.getType()).isEqualTo(HtmlInputType.TEXT_VALUE);

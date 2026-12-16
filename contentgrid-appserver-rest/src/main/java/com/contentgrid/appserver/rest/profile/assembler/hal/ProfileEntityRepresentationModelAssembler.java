@@ -6,6 +6,7 @@ import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.methodOn;
 import com.contentgrid.appserver.application.model.Entity;
 import com.contentgrid.appserver.application.model.attributes.Attribute;
 import com.contentgrid.appserver.application.model.relations.Relation;
+import com.contentgrid.appserver.application.model.searchfilters.SearchFilter;
 import com.contentgrid.appserver.rest.entity.EntityRestController;
 import com.contentgrid.appserver.rest.hal.forms.HalFormsTemplate;
 import com.contentgrid.appserver.rest.hal.links.factory.LinkFactoryProvider.CollectionParameters;
@@ -22,6 +23,7 @@ public class ProfileEntityRepresentationModelAssembler implements Representation
 
     private final RepresentationModelContextAssembler<Attribute, ProfileAttributeRepresentationModel, EntityContext> attributeAssembler;
     private final RepresentationModelContextAssembler<Relation, ProfileRelationRepresentationModel, AppContext> relationAssembler;
+    private final RepresentationModelContextAssembler<SearchFilter, ProfileSearchParamRepresentationModel, EntityContext> searchParamAssembler;
 
     @Override
     public ProfileEntityRepresentationModel toModel(Entity entity, AppContext context) {
@@ -32,6 +34,7 @@ public class ProfileEntityRepresentationModelAssembler implements Representation
                 .description(translation.getDescription())
                 .attributes(attributeAssembler.toCollectionModel(entity.getAllAttributes(), context.withEntity(entity.getName())))
                 .relations(relationAssembler.toCollectionModel(context.application().getRelationsForSourceEntity(entity), context))
+                .searchParams(searchParamAssembler.toCollectionModel(entity.getSearchFilters(), context.withEntity(entity.getName())))
                 .build();
         var collectionLink = context.linkFactoryProvider().toCollection(entity.getName(), CollectionParameters.defaults())
                 .withRel(IanaLinkRelations.DESCRIBES)

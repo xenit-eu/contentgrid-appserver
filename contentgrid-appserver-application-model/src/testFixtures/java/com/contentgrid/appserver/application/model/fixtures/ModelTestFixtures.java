@@ -625,6 +625,13 @@ public class ModelTestFixtures {
                     .locale(Locale.ENGLISH)
                     .build()
             )
+            .searchFilter(FullTextSearchAttributeSearchFilter.builder()
+                    .name(FilterName.of("~fts"))
+                    .attributePath(PropertyPath.toAttribute(INVOICE_CONTENT_FTS.getName()))
+                    .ownerPath(null)
+                    .locale(Locale.ENGLISH)
+                    .build()
+            )
             .build();
 
     public static final SimpleAttribute PRODUCT_ID = SimpleAttribute.builder()

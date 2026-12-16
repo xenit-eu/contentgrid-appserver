@@ -102,6 +102,10 @@ class ProfileRestControllerTest {
                             name: "invoice",
                             description: null,
                             _embedded: {
+                                "blueprint:search-param": [{
+                                    "name": "~fts",
+                                    type: "full-text"
+                                }],
                                 "blueprint:attribute": [{
                                     name: "invoice_id",
                                     type: "string",
@@ -454,6 +458,9 @@ class ProfileRestControllerTest {
                                         }
                                     }, {
                                         name: "content~fts",
+                                        type: "text"
+                                    }, {
+                                        name: "~fts",
                                         type: "text"
                                     }, {
                                         name: "_sort",

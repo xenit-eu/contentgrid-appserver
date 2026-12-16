@@ -29,7 +29,7 @@ public class AppContext {
     }
 
     public EntityContext withEntity(@NonNull EntityName entityName) {
-        return new EntityContext(application, userLocales, linkFactoryProvider, entityName);
+        return new EntityContext(application, userLocales, linkFactoryProvider, entityName, null);
     }
 
 }

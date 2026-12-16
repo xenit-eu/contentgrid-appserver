@@ -8,15 +8,15 @@ import org.springframework.hateoas.CollectionModel;
 import org.springframework.stereotype.Component;
 
 @Component
-public class ProfileSearchParamRepresentationModelAssembler extends FilteredRepresentationModelContextAssembler<SearchFilter, ProfileSearchParamRepresentationModel, PropertyContext> {
+public class ProfileSearchParamRepresentationModelAssembler extends FilteredRepresentationModelContextAssembler<SearchFilter, ProfileSearchParamRepresentationModel, EntityContext> {
 
     @Override
-    public ProfileSearchParamRepresentationModel toModel(SearchFilter filter, PropertyContext context) {
+    public ProfileSearchParamRepresentationModel toModel(SearchFilter filter, EntityContext context) {
         if (filter.hasFlag(HiddenSearchFilterFlag.class)) {
             return null;
         }
 
-        if (!Objects.equals(filter.getOwnerPath(), context.propertyPath())) {
+        if (!Objects.equals(filter.getOwnerPath(), context.property())) {
             return null;
         }
 
@@ -37,7 +37,7 @@ public class ProfileSearchParamRepresentationModelAssembler extends FilteredRepr
 
     @Override
     public CollectionModel<ProfileSearchParamRepresentationModel> toCollectionModel(
-            Iterable<? extends SearchFilter> entities, PropertyContext context) {
+            Iterable<? extends SearchFilter> entities, EntityContext context) {
         return super.toCollectionModel(entities, context).withFallbackType(ProfileSearchParamRepresentationModel.class);
     }
 }
