@@ -19,6 +19,7 @@ import com.contentgrid.appserver.application.model.relations.Relation.RelationEn
 import com.contentgrid.appserver.application.model.searchfilters.AttributeSearchFilter;
 import com.contentgrid.appserver.application.model.searchfilters.AttributeSearchFilter.Operation;
 import com.contentgrid.appserver.application.model.searchfilters.FullTextSearchAttributeSearchFilter;
+import com.contentgrid.appserver.application.model.searchfilters.flags.HighlightSearchFilterFlag;
 import com.contentgrid.appserver.application.model.values.ApplicationName;
 import com.contentgrid.appserver.application.model.values.AttributeName;
 import com.contentgrid.appserver.application.model.values.ColumnName;
@@ -83,15 +84,23 @@ class EntityHighlightRestControllerTest {
                     .name(FilterName.of("title~fts"))
                     .attribute(DOCUMENT_TITLE)
                     .locale(Locale.ENGLISH)
+                    .flag(HighlightSearchFilterFlag.INSTANCE)
                     .build())
             .searchFilter(AttributeSearchFilter.builder()
                     .operation(Operation.EXACT)
                     .name(FilterName.of("title"))
                     .attribute(DOCUMENT_TITLE)
+                    .flag(HighlightSearchFilterFlag.INSTANCE)
                     .build())
             .searchFilter(AttributeSearchFilter.builder()
                     .operation(Operation.PREFIX)
                     .name(FilterName.of("title~prefix"))
+                    .attribute(DOCUMENT_TITLE)
+                    .flag(HighlightSearchFilterFlag.INSTANCE)
+                    .build())
+            .searchFilter(AttributeSearchFilter.builder()
+                    .operation(Operation.PREFIX)
+                    .name(FilterName.of("title~starts"))
                     .attribute(DOCUMENT_TITLE)
                     .build())
             .searchFilter(AttributeSearchFilter.builder()
@@ -99,6 +108,7 @@ class EntityHighlightRestControllerTest {
                     .name(FilterName.of("audit_metadata.last_modified_by.name~prefix"))
                     .attributePath(PropertyPath.toAttribute(INVOICE_AUDIT_METADATA.getName(),
                             AttributeName.of("last_modified_by"), AttributeName.of("name")))
+                    .flag(HighlightSearchFilterFlag.INSTANCE)
                     .build())
             .build();
 
@@ -119,6 +129,7 @@ class EntityHighlightRestControllerTest {
                     .operation(Operation.PREFIX)
                     .name(FilterName.of("documents.title~prefix"))
                     .attributePath(PropertyPath.toAttributeUnchecked(RelationName.of("documents"), DOCUMENT_TITLE.getName()))
+                    .flag(HighlightSearchFilterFlag.INSTANCE)
                     .build())
             .build();
 
@@ -235,6 +246,15 @@ class EntityHighlightRestControllerTest {
                 .andExpect(jsonPath("$._embedded.item[0]._embedded['cg:highlight'][0]._embedded['cg:match-context'][0].highlights.length()", is(1)))
                 .andExpect(jsonPath("$._embedded.item[0]._embedded['cg:highlight'][0]._embedded['cg:match-context'][0].highlights[0].start", is(0)))
                 .andExpect(jsonPath("$._embedded.item[0]._embedded['cg:highlight'][0]._embedded['cg:match-context'][0].highlights[0].end", is(end)));
+    }
+
+    @Test
+    void searchWithoutHighlightFlag_hasEmptyHighlights() throws Exception {
+        mockMvc.perform(get("/documents").queryParam("title~starts", "the").queryParam("_include", "highlight")
+                        .accept(MediaTypes.HAL_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$._embedded.item.length()", is(1)))
+                .andExpect(jsonPath("$._embedded.item[0]._embedded['cg:highlight'].length()", is(0)));
     }
 
     @Test

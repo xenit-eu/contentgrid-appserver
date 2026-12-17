@@ -23,6 +23,7 @@ import com.contentgrid.appserver.application.model.relations.Relation.RelationEn
 import com.contentgrid.appserver.application.model.relations.SourceOneToOneRelation;
 import com.contentgrid.appserver.application.model.searchfilters.AttributeSearchFilter;
 import com.contentgrid.appserver.application.model.searchfilters.AttributeSearchFilter.Operation;
+import com.contentgrid.appserver.application.model.searchfilters.flags.HighlightSearchFilterFlag;
 import com.contentgrid.appserver.application.model.values.ApplicationName;
 import com.contentgrid.appserver.application.model.values.AttributeName;
 import com.contentgrid.appserver.application.model.values.ColumnName;
@@ -1085,17 +1086,20 @@ class ThunkExpressionGeneratorTest {
                         .operation(Operation.PREFIX)
                         .name(FilterName.of("title~prefix"))
                         .attribute(visible)
+                        .flag(HighlightSearchFilterFlag.INSTANCE)
                         .build())
                 .searchFilter(AttributeSearchFilter.builder()
                         .operation(Operation.PREFIX)
                         .name(FilterName.of("secret~prefix"))
                         .attribute(ignored)
+                        .flag(HighlightSearchFilterFlag.INSTANCE)
                         .build())
                 .searchFilter(AttributeSearchFilter.builder()
                         .operation(Operation.PREFIX)
                         .name(FilterName.of("internal.note~prefix"))
                         .attributePath(new CompositeAttributePath(ignoredComposite.getName(),
                                 new SimpleAttributePath(inIgnoredComposite.getName())))
+                        .flag(HighlightSearchFilterFlag.INSTANCE)
                         .build())
                 .build();
         var application = Application.builder()

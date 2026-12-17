@@ -55,6 +55,7 @@ import com.contentgrid.appserver.application.model.propertypath.CompositeAttribu
 import com.contentgrid.appserver.application.model.propertypath.PropertyPath;
 import com.contentgrid.appserver.application.model.searchfilters.AttributeSearchFilter;
 import com.contentgrid.appserver.application.model.searchfilters.AttributeSearchFilter.Operation;
+import com.contentgrid.appserver.application.model.searchfilters.flags.HighlightSearchFilterFlag;
 import com.contentgrid.appserver.application.model.propertypath.SimpleAttributePath;
 import com.contentgrid.appserver.application.model.propertypath.SimpleRelationPath;
 import com.contentgrid.appserver.application.model.relations.ManyToOneRelation;
@@ -2073,11 +2074,13 @@ class DatamodelApiImplTest {
         private static final FilterName VAT = FilterName.of("vat");
         private static final FilterName FRIENDS_NAME_PREFIX = FilterName.of("friends.name~prefix");
 
-        // Mix of highlightable text filters and filters that never highlight (numeric exact, array contains)
+        // Mix of highlight-flagged filters, a text filter without the flag (friends.vat)
+        // and filters that can not highlight (numeric exact, array contains)
         private static final Map<String, List<String>> SEARCH_PARAMS = Map.of(
                 NAME_PREFIX.getValue(), List.of("al"),
                 VAT.getValue(), List.of("BE0123"),
                 FRIENDS_NAME_PREFIX.getValue(), List.of("bo"),
+                "friends.vat", List.of("BE0456"),
                 "invoices.amount", List.of("10"),
                 "tags", List.of("urgent")
         );
@@ -2173,6 +2176,7 @@ class DatamodelApiImplTest {
                             .name(modifierPrefix)
                             .attributePath(PropertyPath.toAttribute(INVOICE_AUDIT_METADATA.getName(),
                                     AttributeName.of("last_modified_by"), AttributeName.of("name")))
+                            .flag(HighlightSearchFilterFlag.INSTANCE)
                             .build())
                     .build();
             var application = Application.builder()

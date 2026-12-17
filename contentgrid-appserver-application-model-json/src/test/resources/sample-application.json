@@ -101,7 +101,8 @@
           "name": "nameFilter",
           "title": "Name",
           "attributePath": [{"name": "name", "type": "attr"}],
-          "type": "prefix"
+          "type": "prefix",
+          "flags": ["highlight"]
         },
         {
           "name": "labels",

@@ -14,6 +14,7 @@ import com.contentgrid.appserver.application.model.searchfilters.AttributeSearch
 import com.contentgrid.appserver.application.model.searchfilters.BaseAttributeSearchFilter;
 import com.contentgrid.appserver.application.model.searchfilters.FullTextSearchAttributeSearchFilter;
 import com.contentgrid.appserver.application.model.searchfilters.SearchFilter;
+import com.contentgrid.appserver.application.model.searchfilters.flags.HighlightSearchFilterFlag;
 import com.contentgrid.appserver.application.model.propertypath.AttributePath;
 import com.contentgrid.appserver.application.model.propertypath.PropertyPathResolver;
 import com.contentgrid.appserver.application.model.propertypath.PropertyPathResolver.AttributeResolutionResult;
@@ -89,7 +90,7 @@ public class ThunkExpressionGenerator {
                         resolvedParameters.add(new ResolvedSearchParameter(searchFilter.getName(),
                                 attributeSearchFilter.getAttributePath(),
                                 expression,
-                                attributeSearchFilter.supportsHighlighting(attribute)
+                                attributeSearchFilter.hasFlag(HighlightSearchFilterFlag.class)
                                         && !isIgnored(application, resolution))
                         );
                     }
