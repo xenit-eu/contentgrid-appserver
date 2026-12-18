@@ -17,7 +17,7 @@ import org.springframework.hateoas.server.core.Relation;
 @Getter
 @AllArgsConstructor(access = AccessLevel.PRIVATE)
 @EqualsAndHashCode(callSuper = true)
-@Relation(BlueprintLinkRelations.RELATION_STRING)
+@Relation(collectionRelation = BlueprintLinkRelations.RELATION_STRING)
 public class ProfileRelationRepresentationModel extends RepresentationModel<ProfileRelationRepresentationModel> {
 
     @NonNull
