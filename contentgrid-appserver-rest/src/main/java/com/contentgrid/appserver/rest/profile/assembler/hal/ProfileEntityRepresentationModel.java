@@ -8,8 +8,6 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonInclude.Include;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
-import java.util.Collection;
-import java.util.List;
 import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -17,6 +15,7 @@ import lombok.EqualsAndHashCode;
 import lombok.Getter;
 import lombok.NonNull;
 import lombok.With;
+import org.springframework.hateoas.CollectionModel;
 import org.springframework.hateoas.server.core.Relation;
 
 @Builder
@@ -37,19 +36,19 @@ public class ProfileEntityRepresentationModel extends
     @JsonIgnore
     @With
     @Builder.Default
-    private final Collection<ProfileAttributeRepresentationModel> attributes = List.of();
+    private final CollectionModel<ProfileAttributeRepresentationModel> attributes = CollectionModel.empty(ProfileAttributeRepresentationModel.class);
 
     @JsonIgnore
     @With
     @Builder.Default
-    private final Collection<ProfileRelationRepresentationModel> relations = List.of();
+    private final CollectionModel<ProfileRelationRepresentationModel> relations = CollectionModel.empty(ProfileRelationRepresentationModel.class);
 
     @JsonUnwrapped
     @JsonProperty
     public Embedded getEmbeddeds() {
         return Embedded.in(this, false)
-                .add(attributes, ProfileAttributeRepresentationModel.class)
-                .add(relations, ProfileRelationRepresentationModel.class)
+                .add(attributes)
+                .add(relations)
                 .build();
     }
 }
