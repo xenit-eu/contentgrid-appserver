@@ -704,6 +704,10 @@
         "attributePath": {
           "$ref": "#/$defs/attributePath"
         },
+        "virtualOwnerPath": {
+          "$ref": "#/$defs/attributePath",
+          "description": "The property underneath which the search filter should be reported. Defaults to attributePath if absent"
+        },
         "flags": {
           "type": "array",
           "description": "A list of flags for the search filter",

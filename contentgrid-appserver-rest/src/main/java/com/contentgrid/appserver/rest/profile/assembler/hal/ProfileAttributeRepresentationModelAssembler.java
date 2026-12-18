@@ -5,7 +5,6 @@ import com.contentgrid.appserver.application.model.Constraint.AllowedValuesConst
 import com.contentgrid.appserver.application.model.Constraint.RegexPatternConstraint;
 import com.contentgrid.appserver.application.model.Constraint.RequiredConstraint;
 import com.contentgrid.appserver.application.model.Constraint.UniqueConstraint;
-import com.contentgrid.appserver.application.model.Entity;
 import com.contentgrid.appserver.application.model.attributes.Attribute;
 import com.contentgrid.appserver.application.model.attributes.CompositeAttribute;
 import com.contentgrid.appserver.application.model.attributes.ContentAttribute;
@@ -17,46 +16,50 @@ import com.contentgrid.appserver.application.model.attributes.flags.CreatedDateF
 import com.contentgrid.appserver.application.model.attributes.flags.CreatorFlag;
 import com.contentgrid.appserver.application.model.attributes.flags.ModifiedDateFlag;
 import com.contentgrid.appserver.application.model.attributes.flags.ModifierFlag;
-import com.contentgrid.appserver.application.model.searchfilters.BaseAttributeSearchFilter;
-import com.contentgrid.appserver.application.model.searchfilters.flags.HiddenSearchFilterFlag;
+import com.contentgrid.appserver.application.model.searchfilters.SearchFilter;
 import com.contentgrid.appserver.application.model.propertypath.AttributePath;
 import com.contentgrid.appserver.application.model.propertypath.SimpleAttributePath;
-import com.contentgrid.appserver.rest.profile.assembler.hal.ProfileEntityRepresentationModelAssembler.Context;
-import com.contentgrid.appserver.rest.profile.assembler.hal.ProfileSearchParamRepresentationModel.ProfileSearchParamType;
+import com.contentgrid.hateoas.spring.server.RepresentationModelContextAssembler;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
+import org.jspecify.annotations.NonNull;
+import org.springframework.stereotype.Component;
 
 @RequiredArgsConstructor
-public class ProfileAttributeRepresentationModelAssembler {
+@Component
+public class ProfileAttributeRepresentationModelAssembler implements RepresentationModelContextAssembler<Attribute, ProfileAttributeRepresentationModel, EntityContext> {
 
-    public Optional<ProfileAttributeRepresentationModel> toModel(Context context, Entity entity, Attribute attribute) {
-        return toModel(context, entity, new SimpleAttributePath(attribute.getName()), attribute);
+    private final RepresentationModelContextAssembler<SearchFilter, ProfileSearchParamRepresentationModel, PropertyContext> searchParamAssembler;
+
+    @Override
+    public ProfileAttributeRepresentationModel toModel(Attribute attribute, EntityContext context) {
+        return toModel(context, new SimpleAttributePath(attribute.getName()), attribute).orElse(null);
     }
 
-    private Optional<ProfileAttributeRepresentationModel> toModel(Context context, Entity entity, AttributePath path, Attribute attribute) {
+    private Optional<ProfileAttributeRepresentationModel> toModel(EntityContext context, AttributePath path, Attribute attribute) {
         if (attribute.isIgnored()) {
             return Optional.empty();
         }
 
         var model = switch (attribute) {
-            case SimpleAttribute simpleAttribute -> attributeToModel(context, entity, path, simpleAttribute,
+            case SimpleAttribute simpleAttribute -> attributeToModel(context, path, simpleAttribute,
                     simpleAttribute.getConstraints(), simpleAttribute.hasConstraint(RequiredConstraint.class),
                     ProfileAttributeType.from(simpleAttribute.getType()));
-            case MultivalueAttribute multivalueAttribute -> attributeToModel(context, entity, path,
+            case MultivalueAttribute multivalueAttribute -> attributeToModel(context, path,
                     multivalueAttribute, multivalueAttribute.getConstraints(), false,
                     ProfileAttributeType.setOf(multivalueAttribute.getItemType()));
-            case UserAttribute userAttribute -> userAttributeToModel(context, userAttribute);
-            case ContentAttribute contentAttribute -> compositeAttributeToModel(context, entity, path, contentAttribute);
-            case CompositeAttribute compositeAttribute -> compositeAttributeToModel(context, entity, path, compositeAttribute);
+            case UserAttribute userAttribute -> userAttributeToModel(context, path, userAttribute);
+            case ContentAttribute contentAttribute -> compositeAttributeToModel(context, path, contentAttribute);
+            case CompositeAttribute compositeAttribute -> compositeAttributeToModel(context, path, compositeAttribute);
         };
         return Optional.of(model);
     }
 
-    private ProfileAttributeRepresentationModel compositeAttributeToModel(Context context, Entity entity, AttributePath path, CompositeAttribute compositeAttribute) {
+    private ProfileAttributeRepresentationModel compositeAttributeToModel(EntityContext context, AttributePath path, CompositeAttribute compositeAttribute) {
         var attributes = compositeAttribute.getAttributes().stream()
-                .map(attribute -> toModel(context, entity, path.withSuffix(attribute.getName()), attribute))
+                .map(attribute -> toModel(context, path.withSuffix(attribute.getName()), attribute))
                 .flatMap(Optional::stream)
                 .toList();
 
@@ -68,10 +71,11 @@ public class ProfileAttributeRepresentationModelAssembler {
                 .description(translations.getDescription())
                 .readOnly(compositeAttribute.isReadOnly())
                 .attributes(attributes)
+                .searchParams(searchParams(context, path))
                 .build();
     }
 
-    private ProfileAttributeRepresentationModel userAttributeToModel(Context context, UserAttribute userAttribute) {
+    private ProfileAttributeRepresentationModel userAttributeToModel(EntityContext context, AttributePath path, UserAttribute userAttribute) {
         var translations = userAttribute.getTranslations(context.userLocales());
         var constraints = userAttribute.getFlags().stream()
                 .map(this::attributeFlagToModel)
@@ -85,10 +89,11 @@ public class ProfileAttributeRepresentationModelAssembler {
                 .description(translations.getDescription())
                 .readOnly(true)
                 .constraints(constraints)
+                .searchParams(searchParams(context, path))
                 .build();
     }
 
-    private ProfileAttributeRepresentationModel attributeToModel(Context context, Entity entity, AttributePath path,
+    private ProfileAttributeRepresentationModel attributeToModel(EntityContext context, AttributePath path,
             Attribute attribute, List<Constraint> attributeConstraints, boolean required, ProfileAttributeType type) {
         var constraints = Stream.concat(
                 attributeConstraints.stream()
@@ -97,14 +102,6 @@ public class ProfileAttributeRepresentationModelAssembler {
                         .map(this::attributeFlagToModel)
                         .flatMap(Optional::stream)
                 ).toList();
-
-        var searchParams = entity.getSearchFilters().stream()
-                .filter(BaseAttributeSearchFilter.class::isInstance)
-                .map(BaseAttributeSearchFilter.class::cast)
-                .filter(filter -> filter.getAttributePath().equals(path))
-                .map(filter -> attributeSearchFilterToModel(context, filter))
-                .flatMap(Optional::stream)
-                .toList();
 
         var translations = attribute.getTranslations(context.userLocales());
 
@@ -116,8 +113,15 @@ public class ProfileAttributeRepresentationModelAssembler {
                 .required(required)
                 .readOnly(attribute.isReadOnly())
                 .constraints(constraints)
-                .searchParams(searchParams)
+                .searchParams(searchParams(context, path))
                 .build();
+    }
+
+    private @NonNull List<ProfileSearchParamRepresentationModel> searchParams(EntityContext context,
+            AttributePath path) {
+        return context.entity().getSearchFilters().stream()
+                .flatMap(filter -> Stream.ofNullable(searchParamAssembler.toModel(filter, context.withProperty(path))))
+                .toList();
     }
 
     private ProfileAttributeConstraintRepresentationModel attributeConstraintToModel(Constraint constraint) {
@@ -139,19 +143,6 @@ public class ProfileAttributeRepresentationModelAssembler {
             case ModifierFlag modifierFlag -> Optional.of(ProfileAttributeConstraintRepresentationModel.modifiedBy());
             default -> Optional.empty();
         };
-    }
-
-    private Optional<ProfileSearchParamRepresentationModel> attributeSearchFilterToModel(Context context, BaseAttributeSearchFilter filter) {
-        if (filter.hasFlag(HiddenSearchFilterFlag.class)) {
-            return Optional.empty();
-        }
-
-        var translations = filter.getTranslations(context.userLocales());
-        return Optional.of(ProfileSearchParamRepresentationModel.builder()
-                .name(filter.getName().getValue())
-                .title(translations.getName())
-                .type(ProfileSearchParamType.from(filter))
-                .build());
     }
 
 }

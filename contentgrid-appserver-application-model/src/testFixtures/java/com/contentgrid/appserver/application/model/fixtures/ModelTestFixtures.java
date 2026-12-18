@@ -37,6 +37,7 @@ import com.contentgrid.appserver.application.model.relations.flags.HiddenEndpoin
 import com.contentgrid.appserver.application.model.relations.flags.RequiredEndpointFlag;
 import com.contentgrid.appserver.application.model.searchfilters.AttributeSearchFilter;
 import com.contentgrid.appserver.application.model.searchfilters.AttributeSearchFilter.Operation;
+import com.contentgrid.appserver.application.model.searchfilters.FullTextSearchAttributeSearchFilter;
 import com.contentgrid.appserver.application.model.searchfilters.flags.HiddenSearchFilterFlag;
 import com.contentgrid.appserver.application.model.sortable.SortableField;
 import com.contentgrid.appserver.application.model.values.ApplicationName;
@@ -401,6 +402,13 @@ public class ModelTestFixtures {
             .lengthColumn(ColumnName.of("content__length"))
             .build();
 
+    public static final SimpleAttribute INVOICE_CONTENT_FTS = SimpleAttribute.builder()
+            .name(AttributeName.of("content__fts"))
+            .column(ColumnName.of("content__fts"))
+            .type(Type.TEXT)
+            .flag(IgnoredFlag.INSTANCE)
+            .build();
+
     public static final CompositeAttribute INVOICE_AUDIT_METADATA = CompositeAttributeImpl.builder()
             .name(AttributeName.of("audit_metadata"))
             .attribute(SimpleAttribute.builder()
@@ -455,6 +463,7 @@ public class ModelTestFixtures {
             .attribute(INVOICE_CONFIDENTIALITY)
             .attribute(INVOICE_LABELS)
             .attribute(INVOICE_CONTENT)
+            .attribute(INVOICE_CONTENT_FTS)
             .attribute(INVOICE_AUDIT_METADATA)
             .searchFilter(AttributeSearchFilter.builder()
                     .operation(Operation.EXACT)
@@ -609,6 +618,13 @@ public class ModelTestFixtures {
                     .attribute(INVOICE_LABELS)
                     .name(FilterName.of("labels"))
                     .build())
+            .searchFilter(FullTextSearchAttributeSearchFilter.builder()
+                    .name(FilterName.of("content~fts"))
+                    .attributePath(PropertyPath.toAttribute(INVOICE_CONTENT_FTS.getName()))
+                    .ownerPath(PropertyPath.toAttribute(INVOICE_CONTENT.getName()))
+                    .locale(Locale.ENGLISH)
+                    .build()
+            )
             .build();
 
     public static final SimpleAttribute PRODUCT_ID = SimpleAttribute.builder()

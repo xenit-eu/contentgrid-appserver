@@ -43,8 +43,9 @@ public class AttributeSearchFilter extends BaseAttributeSearchFilter {
             @NonNull FilterName name,
             @NonNull ConfigurableTranslatable<SearchFilterTranslations, ConfigurableSearchFilterTranslations> translations,
             @NonNull PropertyPath.ResolvesToAttribute attributePath,
+            PropertyPath ownerPath,
             @NonNull @Singular Set<SearchFilterFlag> flags) {
-        super(name, translations, attributePath, flags);
+        super(name, translations, attributePath, ownerPath, flags);
 
         this.operation = operation;
     }
@@ -88,18 +89,33 @@ public class AttributeSearchFilter extends BaseAttributeSearchFilter {
     }
 
     public static class AttributeSearchFilterBuilder extends TranslationBuilderSupport<SearchFilterTranslations, ConfigurableSearchFilterTranslations, AttributeSearchFilterBuilder> {
+        private boolean ownerPathSet = false;
+
         {
             getTranslations = () -> translations;
         }
 
-        public AttributeSearchFilterBuilder attribute(@NonNull SimpleAttribute attribute) {
-            this.attributePath = new SimpleAttributePath(attribute.getName());
+        public AttributeSearchFilterBuilder ownerPath(PropertyPath ownerPath) {
+            this.ownerPathSet = true;
+            this.ownerPath = ownerPath;
             return this;
         }
 
-        public AttributeSearchFilterBuilder attribute(@NonNull MultivalueAttribute attribute) {
-            this.attributePath = new SimpleAttributePath(attribute.getName());
+        public AttributeSearchFilterBuilder attributePath(@NonNull PropertyPath.ResolvesToAttribute attributePath) {
+            this.attributePath = attributePath;
+
+            if (!this.ownerPathSet) {
+               ownerPath = attributePath;
+            }
             return this;
+        }
+
+        public AttributeSearchFilterBuilder attribute(@NonNull SimpleAttribute attribute) {
+            return attributePath(new SimpleAttributePath(attribute.getName()));
+        }
+
+        public AttributeSearchFilterBuilder attribute(@NonNull MultivalueAttribute attribute) {
+            return attributePath(new SimpleAttributePath(attribute.getName()));
         }
     }
 }
