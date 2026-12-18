@@ -19,6 +19,7 @@ import com.contentgrid.appserver.domain.data.DataEntry.RelationDataEntry;
 import com.contentgrid.appserver.domain.data.EntityInstance;
 import com.contentgrid.appserver.domain.data.InvalidPropertyDataException;
 import com.contentgrid.appserver.domain.data.MapRequestInputData;
+import com.contentgrid.appserver.domain.include.Includes;
 import com.contentgrid.appserver.domain.paging.cursor.EncodedCursorPagination;
 import com.contentgrid.appserver.domain.values.EntityId;
 import com.contentgrid.appserver.domain.values.EntityIdentity;
@@ -58,7 +59,7 @@ public class InvoicingApi {
         var application = getApplication();
         var entity = application.getRequiredEntityByName(entityName);
         var pagination = new EncodedCursorPagination(null, 100, SortData.unsorted());
-        return datamodelApi.findAll(application, entity, Map.of(filterName, List.of(value)), pagination, AuthorizationContext.allowAll())
+        return datamodelApi.findAll(application, entity, Map.of(filterName, List.of(value)), pagination, Includes.none(), AuthorizationContext.allowAll())
                 .getContent();
     }
 
@@ -219,7 +220,7 @@ public class InvoicingApi {
         var application = getApplication();
         var entity = application.getRequiredEntityByName(entityName);
         var pagination = new EncodedCursorPagination(null, 100, SortData.unsorted());
-        var items = datamodelApi.findAll(application, entity, Map.of(), pagination, AuthorizationContext.allowAll());
+        var items = datamodelApi.findAll(application, entity, Map.of(), pagination, Includes.none(), AuthorizationContext.allowAll());
         for (var item : items.getContent()) {
             var entityId = item.getIdentity().getEntityId();
             datamodelApi.deleteEntity(application, EntityRequest.forEntity(entityName, entityId), AuthorizationContext.allowAll());
@@ -241,11 +242,11 @@ public class InvoicingApi {
                 .filter(filter -> filter.getAttributePath().equals(filterPath))
                 .findFirst()
                 .orElseThrow();
-        var allSources = datamodelApi.findAll(application, sourceEntity, Map.of(), pagination, AuthorizationContext.allowAll());
+        var allSources = datamodelApi.findAll(application, sourceEntity, Map.of(), pagination, Includes.none(), AuthorizationContext.allowAll());
         for (var source : allSources.getContent()) {
             var sourceId = source.getIdentity().getEntityId();
             var params = Map.of(searchFilter.getName().getValue(), List.of(sourceId.toString()));
-            var targets = datamodelApi.findAll(application, targetEntity, params, pagination, AuthorizationContext.allowAll());
+            var targets = datamodelApi.findAll(application, targetEntity, params, pagination, Includes.none(), AuthorizationContext.allowAll());
             var targetIds = targets.getContent().stream()
                     .map(EntityInstance::getIdentity)
                     .map(EntityIdentity::getEntityId)

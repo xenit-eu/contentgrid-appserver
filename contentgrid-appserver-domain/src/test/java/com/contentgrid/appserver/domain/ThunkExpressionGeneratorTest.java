@@ -1,5 +1,6 @@
 package com.contentgrid.appserver.domain;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -12,6 +13,7 @@ import com.contentgrid.appserver.application.model.attributes.CompositeAttribute
 import com.contentgrid.appserver.application.model.attributes.MultivalueAttribute;
 import com.contentgrid.appserver.application.model.attributes.SimpleAttribute;
 import com.contentgrid.appserver.application.model.attributes.SimpleAttribute.Type;
+import com.contentgrid.appserver.application.model.attributes.flags.IgnoredFlag;
 import com.contentgrid.appserver.application.model.attributes.flags.ReadOnlyFlag;
 import com.contentgrid.appserver.application.model.relations.ManyToManyRelation;
 import com.contentgrid.appserver.application.model.relations.ManyToOneRelation;
@@ -21,6 +23,7 @@ import com.contentgrid.appserver.application.model.relations.Relation.RelationEn
 import com.contentgrid.appserver.application.model.relations.SourceOneToOneRelation;
 import com.contentgrid.appserver.application.model.searchfilters.AttributeSearchFilter;
 import com.contentgrid.appserver.application.model.searchfilters.AttributeSearchFilter.Operation;
+import com.contentgrid.appserver.application.model.searchfilters.flags.HighlightSearchFilterFlag;
 import com.contentgrid.appserver.application.model.values.ApplicationName;
 import com.contentgrid.appserver.application.model.values.AttributeName;
 import com.contentgrid.appserver.application.model.values.ColumnName;
@@ -28,7 +31,9 @@ import com.contentgrid.appserver.application.model.values.EntityName;
 import com.contentgrid.appserver.application.model.values.FilterName;
 import com.contentgrid.appserver.application.model.values.LinkName;
 import com.contentgrid.appserver.application.model.values.PathSegmentName;
+import com.contentgrid.appserver.application.model.propertypath.CompositeAttributePath;
 import com.contentgrid.appserver.application.model.propertypath.PropertyPath;
+import com.contentgrid.appserver.application.model.propertypath.SimpleAttributePath;
 import com.contentgrid.appserver.application.model.values.RelationName;
 import com.contentgrid.appserver.application.model.values.TableName;
 import com.contentgrid.appserver.domain.data.type.DataType;
@@ -1044,5 +1049,74 @@ class ThunkExpressionGeneratorTest {
                 ),
                 right.getLeftTerm()
         );
+    }
+
+    @Test
+    void hiddenAttributesAreNotHighlightable() {
+        var visible = SimpleAttribute.builder()
+                .name(AttributeName.of("title"))
+                .column(ColumnName.of("title"))
+                .type(Type.TEXT)
+                .build();
+        var ignored = SimpleAttribute.builder()
+                .name(AttributeName.of("secret"))
+                .column(ColumnName.of("secret"))
+                .type(Type.TEXT)
+                .flag(IgnoredFlag.INSTANCE)
+                .build();
+        var inIgnoredComposite = SimpleAttribute.builder()
+                .name(AttributeName.of("note"))
+                .column(ColumnName.of("internal__note"))
+                .type(Type.TEXT)
+                .build();
+        var ignoredComposite = CompositeAttributeImpl.builder()
+                .name(AttributeName.of("internal"))
+                .attribute(inIgnoredComposite)
+                .flag(IgnoredFlag.INSTANCE)
+                .build();
+        var entity = Entity.builder()
+                .name(EntityName.of("document"))
+                .table(TableName.of("document"))
+                .pathSegment(PathSegmentName.of("documents"))
+                .linkName(LinkName.of("documents"))
+                .attribute(visible)
+                .attribute(ignored)
+                .attribute(ignoredComposite)
+                .searchFilter(AttributeSearchFilter.builder()
+                        .operation(Operation.PREFIX)
+                        .name(FilterName.of("title~prefix"))
+                        .attribute(visible)
+                        .flag(HighlightSearchFilterFlag.INSTANCE)
+                        .build())
+                .searchFilter(AttributeSearchFilter.builder()
+                        .operation(Operation.PREFIX)
+                        .name(FilterName.of("secret~prefix"))
+                        .attribute(ignored)
+                        .flag(HighlightSearchFilterFlag.INSTANCE)
+                        .build())
+                .searchFilter(AttributeSearchFilter.builder()
+                        .operation(Operation.PREFIX)
+                        .name(FilterName.of("internal.note~prefix"))
+                        .attributePath(new CompositeAttributePath(ignoredComposite.getName(),
+                                new SimpleAttributePath(inIgnoredComposite.getName())))
+                        .flag(HighlightSearchFilterFlag.INSTANCE)
+                        .build())
+                .build();
+        var application = Application.builder()
+                .name(ApplicationName.of("documents"))
+                .entity(entity)
+                .build();
+
+        var resolved = ThunkExpressionGenerator.resolve(application, entity, Map.of(
+                "title~prefix", List.of("a"),
+                "secret~prefix", List.of("a"),
+                "internal.note~prefix", List.of("a")
+        ));
+
+        assertThat(resolved)
+                .filteredOn(ResolvedSearchParameter::highlightable)
+                .extracting(ResolvedSearchParameter::name)
+                .containsExactly(FilterName.of("title~prefix"));
+        assertThat(resolved).hasSize(3);
     }
 }

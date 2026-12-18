@@ -23,10 +23,12 @@ import com.contentgrid.appserver.application.model.relations.ManyToOneRelation;
 import com.contentgrid.appserver.application.model.relations.Relation;
 import com.contentgrid.appserver.application.model.relations.TargetOneToOneRelation;
 import com.contentgrid.appserver.application.model.relations.flags.HiddenEndpointFlag;
+import com.contentgrid.appserver.application.model.searchfilters.flags.HighlightSearchFilterFlag;
 import com.contentgrid.appserver.application.model.values.ApplicationName;
 import com.contentgrid.appserver.application.model.values.AttributeName;
 import com.contentgrid.appserver.application.model.values.ColumnName;
 import com.contentgrid.appserver.application.model.values.EntityName;
+import com.contentgrid.appserver.application.model.values.FilterName;
 import com.contentgrid.appserver.application.model.values.LinkName;
 import com.contentgrid.appserver.application.model.values.PathSegmentName;
 import com.contentgrid.appserver.application.model.values.RelationName;
@@ -64,6 +66,11 @@ class DefaultApplicationSchemaConverterTest {
             var allowedValues = multivalueAttribute.getConstraint(Constraint.AllowedValuesConstraint.class)
                     .orElseThrow();
             assertEquals(List.of("hr", "it", "finance"), allowedValues.getValues());
+
+            assertTrue(department.getFilterByName(FilterName.of("nameFilter")).orElseThrow()
+                    .hasFlag(HighlightSearchFilterFlag.class));
+            assertFalse(department.getFilterByName(FilterName.of("labels")).orElseThrow()
+                    .hasFlag(HighlightSearchFilterFlag.class));
         }
     }
 
