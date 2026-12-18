@@ -1,6 +1,5 @@
 package com.contentgrid.appserver.rest.profile.assembler.hal;
 
-import com.contentgrid.appserver.application.model.searchfilters.BaseAttributeSearchFilter;
 import com.contentgrid.appserver.application.model.searchfilters.SearchFilter;
 import com.contentgrid.appserver.application.model.searchfilters.flags.HiddenSearchFilterFlag;
 import com.contentgrid.appserver.rest.profile.assembler.hal.ProfileSearchParamRepresentationModel.ProfileSearchParamType;
@@ -9,23 +8,19 @@ import org.springframework.hateoas.CollectionModel;
 import org.springframework.stereotype.Component;
 
 @Component
-public class ProfileSearchParamRepresentationModelAssembler extends FilteredRepresentationModelContextAssembler<SearchFilter, ProfileSearchParamRepresentationModel, PropertyContext> {
+public class ProfileSearchParamRepresentationModelAssembler extends FilteredRepresentationModelContextAssembler<SearchFilter, ProfileSearchParamRepresentationModel, EntityContext> {
 
     @Override
-    public ProfileSearchParamRepresentationModel toModel(SearchFilter filter, PropertyContext context) {
+    public ProfileSearchParamRepresentationModel toModel(SearchFilter filter, EntityContext context) {
         if (filter.hasFlag(HiddenSearchFilterFlag.class)) {
             return null;
         }
 
-        if(!(filter instanceof BaseAttributeSearchFilter baseAttributeSearchFilter)) {
+        if (!Objects.equals(filter.getOwnerPath(), context.property())) {
             return null;
         }
 
-        if (!Objects.equals(baseAttributeSearchFilter.getAttributePath(), context.propertyPath())) {
-            return null;
-        }
-
-        var type = ProfileSearchParamType.from(baseAttributeSearchFilter);
+        var type = ProfileSearchParamType.from(filter);
 
         if (type == null) {
             return null;
@@ -42,7 +37,7 @@ public class ProfileSearchParamRepresentationModelAssembler extends FilteredRepr
 
     @Override
     public CollectionModel<ProfileSearchParamRepresentationModel> toCollectionModel(
-            Iterable<? extends SearchFilter> entities, PropertyContext context) {
+            Iterable<? extends SearchFilter> entities, EntityContext context) {
         return super.toCollectionModel(entities, context).withFallbackType(ProfileSearchParamRepresentationModel.class);
     }
 }

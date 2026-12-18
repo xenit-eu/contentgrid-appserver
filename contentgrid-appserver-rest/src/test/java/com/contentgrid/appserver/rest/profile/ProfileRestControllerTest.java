@@ -102,6 +102,10 @@ class ProfileRestControllerTest {
                             name: "invoice",
                             description: null,
                             _embedded: {
+                                "blueprint:search-param": [{
+                                    "name": "~fts",
+                                    type: "full-text"
+                                }],
                                 "blueprint:attribute": [{
                                     name: "invoice_id",
                                     type: "string",
@@ -243,6 +247,10 @@ class ProfileRestControllerTest {
                                             name: "length",
                                             type: "long",
                                             readOnly: true
+                                        }],
+                                        "blueprint:search-param": [{
+                                            name: "content~fts",
+                                            type: "full-text"
                                         }]
                                     }
                                 }, {
@@ -294,6 +302,12 @@ class ProfileRestControllerTest {
                                     many_source_per_target: true,
                                     many_target_per_source: false,
                                     required: true,
+                                    _embedded: {
+                                        "blueprint:search-param": [{
+                                            name: "customer~eq",
+                                            type: "exact-match"
+                                        }]
+                                    },
                                     _links: {
                                         "blueprint:target-entity": {
                                             href: "http://localhost/profile/persons"
@@ -415,6 +429,9 @@ class ProfileRestControllerTest {
                                             inline: ["confidential", "public", "secret"]
                                         }
                                     }, {
+                                        name: "customer~eq",
+                                        type: "text"
+                                    }, {
                                         name: "customer.name~prefix",
                                         type: "text"
                                     }, {
@@ -448,6 +465,12 @@ class ProfileRestControllerTest {
                                             inline: ["urgent", "review"],
                                             minItems: 0
                                         }
+                                    }, {
+                                        name: "content~fts",
+                                        type: "text"
+                                    }, {
+                                        name: "~fts",
+                                        type: "text"
                                     }, {
                                         name: "_sort",
                                         type: "text",
