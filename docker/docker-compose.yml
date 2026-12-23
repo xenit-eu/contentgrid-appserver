@@ -1,6 +1,6 @@
 services:
   opa:
-    image: ${OPENPOLICYAGENT_DOCKER_IMAGE:-docker.io/openpolicyagent/opa:1.23.0-debug@sha256:55d0a4ec4015d1e37b90d642383c7fc669a73bb29674a569dcba8b4b4e9204a3}
+    image: ${OPENPOLICYAGENT_DOCKER_IMAGE:-docker.io/openpolicyagent/opa:1.23.1-debug@sha256:b687086f8c9d276136c9947ab04a8406d2fb8b919a9957b446e192a7cd7eb7fe}
     command:
       - "run"
       - "--server"
