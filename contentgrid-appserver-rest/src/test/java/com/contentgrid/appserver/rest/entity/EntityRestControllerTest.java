@@ -6,6 +6,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasItems;
+import static org.hamcrest.Matchers.everyItem;
+import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.notNullValue;
@@ -1129,6 +1131,8 @@ class EntityRestControllerTest {
                     .andExpect(jsonPath("$._embedded.item[1].name", notNullValue()))
                     .andExpect(jsonPath("$._embedded.item[0]._templates").doesNotExist())
                     .andExpect(jsonPath("$._embedded.item[1]._templates").doesNotExist())
+                    // Highlights were not requested
+                    .andExpect(jsonPath("$._embedded.item[0]._embedded").doesNotExist())
                     .andExpect(jsonPath("$._embedded.item[?(@.name=='First Product')].price", is(List.of(19.99))))
                     .andExpect(jsonPath("$._embedded.item[?(@.name=='Second Product')].price", is(List.of(49.99))))
                     .andExpect(
@@ -1618,6 +1622,44 @@ class EntityRestControllerTest {
                             .withDetail("Query parameter '_size' is not valid: Value must be between 1 and 1000")
                             .withField("query_parameter", "_size")
                             .withField("format_error", "Value must be between 1 and 1000")
+                    );
+        }
+
+        @Test
+        void testListEntityInstances_withIncludeHighlights() throws Exception {
+            for (var i = 0; i < 100; i++) {
+                createProduct(i);
+            }
+
+            var page = mockMvc.perform(get("/products?_include=highlight&_size=10")
+                    .accept(MediaTypes.HAL_JSON))
+                    .andExpect(status().isOk())
+                    // Highlights were requested, but nothing was searched: every item has an empty list
+                    .andExpect(jsonPath("$._embedded.item[*]._embedded['cg:highlight'].length()", everyItem(is(0))))
+                    .andExpect(jsonPath("$._embedded.item[*]._embedded['cg:highlight']", hasSize(10)))
+                    .andReturn()
+                    .getResponse();
+            // Following the next link should succeed
+            var secondLink = jsonMapper.readTree(page.getContentAsString()).at("/_links/next/href").asString();
+            var secondPage = mockMvc.perform(get(secondLink).accept(MediaTypes.HAL_JSON))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$._links.self.href", containsString("_include=highlight")))
+                    .andExpect(jsonPath("$._links.prev.href", containsString("_include=highlight")))
+                    .andExpect(jsonPath("$._links.next.href", containsString("_include=highlight")))
+                    .andReturn()
+                    .getResponse();
+        }
+
+        @Test
+        void testListEntityInstances_withUnknownIncludeParameter() throws Exception {
+            mockMvc.perform(get("/products?_include=nonsense").accept(MediaTypes.HAL_JSON))
+                    .andExpect(ProblemDetailsMockMvcMatchers.problemDetails()
+                            .withStatusCode(HttpStatus.BAD_REQUEST)
+                            .withType("https://contentgrid.cloud/problems/invalid-query-parameter/includes")
+                            .withTitle("Includes query parameter is invalid")
+                            .withDetail("Query parameter '_include' is not valid: Value must be one of: 'highlight'")
+                            .withField("query_parameter", "_include")
+                            .withField("format_error", "Value must be one of: 'highlight'")
                     );
         }
     }

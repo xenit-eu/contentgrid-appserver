@@ -9,12 +9,14 @@ import com.contentgrid.appserver.domain.DatamodelApi;
 import com.contentgrid.appserver.domain.authorization.AuthorizationContext;
 import com.contentgrid.appserver.domain.data.InvalidPropertyDataException;
 import com.contentgrid.appserver.domain.data.RequestInputData;
+import com.contentgrid.appserver.domain.include.Includes;
 import com.contentgrid.appserver.domain.paging.cursor.EncodedCursorPagination;
 import com.contentgrid.appserver.domain.values.EntityId;
 import com.contentgrid.appserver.domain.values.EntityRequest;
 import com.contentgrid.appserver.domain.values.version.VersionConstraint;
 import com.contentgrid.appserver.domain.values.exception.EntityIdNotFoundException;
 import com.contentgrid.appserver.rest.EncodedCursorPaginationHandlerMethodArgumentResolver;
+import com.contentgrid.appserver.rest.IncludesArgumentResolver;
 import com.contentgrid.appserver.rest.VersionValidator;
 import com.contentgrid.appserver.rest.entity.assembler.EntityDataRepresentationModel;
 import com.contentgrid.appserver.rest.entity.assembler.EntityDataRepresentationModelAssembler;
@@ -78,19 +80,22 @@ public class EntityRestController {
             @RequestParam MultiValueMap<String, String> params,
             EncodedCursorPagination pagination,
             UserLocales userLocales,
-            LinkFactoryProvider linkFactoryProvider
+            LinkFactoryProvider linkFactoryProvider,
+            Includes includes
     ) {
-        // Remove pagination query parameters
-        var paramsWithoutPaging = MultiValueMap.fromMultiValue(new HashMap<>(params));
-        paramsWithoutPaging.remove(EncodedCursorPaginationHandlerMethodArgumentResolver.CURSOR_NAME);
-        paramsWithoutPaging.remove(EncodedCursorPaginationHandlerMethodArgumentResolver.SIZE_NAME);
-        paramsWithoutPaging.remove(EncodedCursorPaginationHandlerMethodArgumentResolver.SORT_NAME);
+        // Remove query parameters that are used for controlling output format (paging, highlight inclusion, etc.), so only
+        // the search filters are left.
+        var paramsWithoutControlOptions = MultiValueMap.fromMultiValue(new HashMap<>(params));
+        paramsWithoutControlOptions.remove(EncodedCursorPaginationHandlerMethodArgumentResolver.CURSOR_NAME);
+        paramsWithoutControlOptions.remove(EncodedCursorPaginationHandlerMethodArgumentResolver.SIZE_NAME);
+        paramsWithoutControlOptions.remove(EncodedCursorPaginationHandlerMethodArgumentResolver.SORT_NAME);
+        paramsWithoutControlOptions.remove(IncludesArgumentResolver.INCLUDE_NAME);
 
         var entity = getEntityOrThrow(application, entityName);
-        var results = datamodelApi.findAll(application, entity, paramsWithoutPaging, pagination,
+        var results = datamodelApi.findAll(application, entity, paramsWithoutControlOptions, pagination, includes,
                 authorizationContext);
 
-        return assembler.withContext(application, entity.getName(), userLocales, linkFactoryProvider, paramsWithoutPaging, pagination)
+        return assembler.withContext(application, entity.getName(), userLocales, linkFactoryProvider, paramsWithoutControlOptions, pagination, includes)
                 .toCollectionModel(results);
     }
 

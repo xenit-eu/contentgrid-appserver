@@ -7,9 +7,11 @@ import com.contentgrid.appserver.application.model.attributes.Attribute;
 import com.contentgrid.appserver.application.model.attributes.CompositeAttribute;
 import com.contentgrid.appserver.application.model.attributes.MultivalueAttribute;
 import com.contentgrid.appserver.application.model.attributes.SimpleAttribute;
+import com.contentgrid.appserver.application.model.searchfilters.LocaleAwareSearchFilter;
 import com.contentgrid.appserver.query.engine.api.TableCreator;
 import com.contentgrid.appserver.query.engine.jooq.resolver.DSLContextResolver;
 import com.contentgrid.appserver.query.engine.jooq.strategy.JOOQRelationStrategyFactory;
+import java.util.Locale;
 import lombok.RequiredArgsConstructor;
 import org.jooq.Allow;
 import org.jooq.CreateTableElementListStep;
@@ -36,6 +38,7 @@ public class JOOQTableCreator implements TableCreator {
         }
         // Create extensions schema and functions
         createSearchNormalizeFunctions(dslContext);
+        createHeadlineConfigs(dslContext, application);
     }
 
     private void createTableForEntity(DSLContext dslContext, Entity entity) {
@@ -86,6 +89,7 @@ public class JOOQTableCreator implements TableCreator {
         }
 
         // Drop extensions schema and functions
+        dropHeadlineConfigs(dslContext);
         dropSearchNormalizeFunctions(dslContext);
     }
 
@@ -106,6 +110,39 @@ public class JOOQTableCreator implements TableCreator {
                   LANGUAGE sql IMMUTABLE PARALLEL SAFE STRICT
                 RETURN (SELECT ARRAY(SELECT normalize(e, NFKC) FROM unnest(arr) AS e));
                 """, schema));
+    }
+
+    @Allow.PlainSQL
+    private void createHeadlineConfigs(DSLContext dslContext, Application application) {
+        var languages = application.getEntities().stream()
+                .flatMap(entity -> entity.getSearchFilters().stream())
+                .filter(LocaleAwareSearchFilter.class::isInstance)
+                .map(filter -> JOOQUtils.ftsLanguage(((LocaleAwareSearchFilter) filter).getLocale()))
+                .distinct()
+                .toList();
+        for (var language : languages) {
+            var config = DSL.name("extensions", JOOQUtils.headlineConfigName(language));
+            var builtIn = language.toLowerCase(Locale.ROOT);
+            dslContext.execute(DSL.sql("DROP TEXT SEARCH CONFIGURATION IF EXISTS {0};", config));
+            dslContext.execute(DSL.sql("CREATE TEXT SEARCH CONFIGURATION {0} (COPY = {1});",
+                    config, DSL.name("pg_catalog", builtIn)));
+            dslContext.execute(DSL.sql("ALTER TEXT SEARCH CONFIGURATION {0} ALTER MAPPING FOR word, hword, hword_part WITH {1}, {2};",
+                    config, DSL.name("extensions", "unaccent"), DSL.name("pg_catalog", builtIn + "_stem")));
+        }
+    }
+
+    @Allow.PlainSQL
+    private void dropHeadlineConfigs(DSLContext dslContext) {
+        var configs = dslContext.select(DSL.field(DSL.name("c", "cfgname"), String.class))
+                .from(DSL.table(DSL.name("pg_catalog", "pg_ts_config")).as("c"))
+                .join(DSL.table(DSL.name("pg_catalog", "pg_namespace")).as("n"))
+                .on(DSL.field(DSL.name("n", "oid")).eq(DSL.field(DSL.name("c", "cfgnamespace"))))
+                .where(DSL.field(DSL.name("n", "nspname"), String.class).eq(DSL.inline("extensions")))
+                .and(DSL.field(DSL.name("c", "cfgname"), String.class).startsWith(DSL.inline("contentgrid_")))
+                .fetch(0, String.class);
+        for (var config : configs) {
+            dslContext.execute(DSL.sql("DROP TEXT SEARCH CONFIGURATION IF EXISTS {0};", DSL.name("extensions", config)));
+        }
     }
 
     @Allow.PlainSQL

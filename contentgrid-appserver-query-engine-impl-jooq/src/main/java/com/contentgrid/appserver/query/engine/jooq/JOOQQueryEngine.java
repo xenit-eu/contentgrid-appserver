@@ -34,6 +34,8 @@ import com.contentgrid.appserver.query.engine.api.UpdateEventConsumer;
 import com.contentgrid.appserver.query.engine.api.UpdateResult;
 import com.contentgrid.appserver.query.engine.api.data.EntityCreateData;
 import com.contentgrid.appserver.query.engine.api.data.EntityData;
+import com.contentgrid.appserver.query.engine.api.data.HighlightData;
+import com.contentgrid.appserver.query.engine.api.data.HighlightResult;
 import com.contentgrid.appserver.query.engine.api.data.OffsetData;
 import com.contentgrid.appserver.query.engine.api.data.QueryPageData;
 import com.contentgrid.appserver.query.engine.api.data.RelationData;
@@ -115,7 +117,8 @@ public class JOOQQueryEngine implements QueryEngine {
 
     @Override
     public SliceData findAll(@NonNull Application application, @NonNull Entity entity,
-            @NonNull ThunkExpression<Boolean> expression, SortData sortData, @NonNull QueryPageData page) throws QueryEngineException {
+                             @NonNull ThunkExpression<Boolean> expression, SortData sortData, @NonNull QueryPageData page,
+                             @NonNull List<HighlightData> highlights) throws QueryEngineException {
         var dslContext = resolver.resolve(application);
         var context = new JOOQContext(application, entity);
         var alias = context.getRootAlias();
@@ -127,19 +130,76 @@ public class JOOQQueryEngine implements QueryEngine {
         var offsetAndLimit = convertPageData(page);
 
         var condition = RESOLVER.resolveExpression(expression, context);
-        var results = dslContext.selectFrom(table)
+        // Build inner query, highlights are built on top of it
+        // Typed fields, so that the outer query knows its columns and jOOQ decodes the highlight multisets.
+        // The relation columns are what highlights over relations correlate on.
+        var entityFields = JOOQUtils.resolveAttributeAndRelationFields(application, entity);
+        var inner = dslContext.select(entityFields)
+                .from(table)
                 .where(condition)
                 .orderBy(orderBy)
                 .offset(offsetAndLimit.offset())
-                .limit(offsetAndLimit.limit())
-                .fetch()
-                .intoMaps();
+                .limit(offsetAndLimit.limit());
+
+        // A new context is needed for highlighting, since the expression's variable names are
+        // already recorded in the main context.
+        var highlightContext = new JOOQContext(application, entity);
+        // Collect all fields with highlighting (and give them a unique alias)
+        var highlightFields = new ArrayList<Field<?>>();
+        var highlightColumns = new ArrayList<EntityHighlightMapper.HighlightColumn>();
+        // The aliases share the result row with the entity columns, which may themselves be named like an alias
+        var usedNames = Arrays.stream(entityFields).map(Field::getName)
+                .collect(Collectors.toCollection(HashSet::new));
+        int aliasIndex = 0;
+        for (var highlight : highlights) {
+            var resolved = RESOLVER.resolveHighlight(highlight.match(), highlightContext,
+                    EntityHighlightMapper.MAX_RELATED_ROWS);
+            if (resolved.isEmpty()) {
+                continue;
+            }
+            String highlightAlias;
+            do {
+                highlightAlias = EntityHighlightMapper.highlightAlias(aliasIndex++);
+            } while (!usedNames.add(highlightAlias));
+            highlightFields.add(resolved.get().field().as(highlightAlias));
+            highlightColumns.add(new EntityHighlightMapper.HighlightColumn(
+                    highlightAlias, highlight.filter(), resolved.get().relatedEntity()));
+        }
+
+        List<Map<String, Object>> results;
+        // Only add the outer query when any highlights were added, otherwise just run the plain query
+        if (highlightFields.isEmpty()) {
+            results = inner.fetch().intoMaps();
+        } else {
+            // The resolved columns are qualified with the root alias, so the page subquery has to have this same alias
+            var pageTable = inner.asTable(DSL.name(highlightContext.getRootAlias().getValue()));
+            results = dslContext.select(pageTable.fields())
+                    .select(highlightFields)
+                    .from(pageTable)
+                    .orderBy(orderBy)// Repeated, since the order of the subquery is not guaranteed to be preserved
+                    .fetch()
+                    .intoMaps();
+        }
+
+        List<EntityAndHighlights> resultData = mapResults(entity, highlightColumns, results);
 
         return SliceData.builder()
-                .entities(results.stream()
-                        .map(result -> EntityDataMapper.from(entity, result))
-                        .toList())
+                .entities(resultData.stream().map(EntityAndHighlights::entity).toList())
+                .highlights(resultData.stream()
+                        .filter(d -> !d.highlights().isEmpty())
+                        .collect(Collectors.toMap(d -> d.entity().getId(), EntityAndHighlights::highlights)))
                 .build();
+    }
+
+    private record EntityAndHighlights(EntityData entity, List<HighlightResult> highlights) {}
+
+    private static List<EntityAndHighlights> mapResults(Entity entity,
+            List<EntityHighlightMapper.HighlightColumn> highlights, List<Map<String, Object>> results) {
+        return results.stream().map(result -> {
+           EntityData entityData = EntityDataMapper.from(entity, result);
+           List<HighlightResult> highlightResults = EntityHighlightMapper.from(highlights, result);
+           return new EntityAndHighlights(entityData, highlightResults);
+        }).toList();
     }
 
     private record OffsetAndLimit(long offset, int limit) {}

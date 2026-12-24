@@ -29,6 +29,7 @@ import com.contentgrid.appserver.application.model.searchfilters.AttributeSearch
 import com.contentgrid.appserver.application.model.searchfilters.AttributeSearchFilter.Operation;
 import com.contentgrid.appserver.application.model.searchfilters.BaseAttributeSearchFilter;
 import com.contentgrid.appserver.application.model.searchfilters.SearchFilter;
+import com.contentgrid.appserver.application.model.searchfilters.flags.HighlightSearchFilterFlag;
 import com.contentgrid.appserver.application.model.searchfilters.flags.SyntheticSearchFilterFlag;
 import com.contentgrid.appserver.application.model.values.ApplicationName;
 import com.contentgrid.appserver.application.model.values.EntityName;
@@ -385,6 +386,13 @@ public class Application {
                     if(!attributeSearchFilter.supports(resolvedAttribute)) {
                         throw new InvalidSearchFilterException(
                             "SearchFilter %s does not support the attribute %s".formatted(
+                                    attributeSearchFilter.getName(), resolvedAttribute
+                            ));
+                    }
+                    if (attributeSearchFilter.hasFlag(HighlightSearchFilterFlag.class)
+                            && !attributeSearchFilter.supportsHighlighting(resolvedAttribute)) {
+                        throw new InvalidSearchFilterException(
+                            "SearchFilter %s does not support highlighting the attribute %s".formatted(
                                     attributeSearchFilter.getName(), resolvedAttribute
                             ));
                     }

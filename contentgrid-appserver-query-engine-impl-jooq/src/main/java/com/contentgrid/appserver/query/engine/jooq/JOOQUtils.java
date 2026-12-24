@@ -14,6 +14,8 @@ import com.contentgrid.appserver.query.engine.jooq.strategy.HasSourceTableColumn
 import com.contentgrid.appserver.query.engine.jooq.strategy.JOOQRelationStrategyFactory;
 import java.lang.reflect.Array;
 import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Stream;
@@ -23,14 +25,29 @@ import org.jooq.Allow;
 import org.jooq.Condition;
 import org.jooq.DataType;
 import org.jooq.Field;
+import org.jooq.SQLDialect;
 import org.jooq.Table;
 import org.jooq.impl.DSL;
+import org.jooq.impl.DefaultDataType;
 import org.jooq.impl.SQLDataType;
 
 @UtilityClass
 public class JOOQUtils {
 
     private static final DataType<String[]> TEXT_ARRAY = SQLDataType.CLOB.getArrayDataType();
+
+    private static final DataType<Object> TSQUERY = SQLDataType.OTHER;
+
+    private static final DataType<Object> REGCONFIG = new DefaultDataType<>(SQLDialect.POSTGRES, SQLDataType.OTHER, "regconfig");
+
+    private static final DataType<Object> REGNAMESPACE = new DefaultDataType<>(SQLDialect.POSTGRES, SQLDataType.OTHER, "regnamespace");
+
+    private static final String EXTENSIONS_SCHEMA = "extensions";
+
+    public static final char HIGHLIGHT_START = '\u0002';
+    public static final char HIGHLIGHT_STOP = '\u0003';
+
+    private static final String HEADLINE_OPTIONS = "HighlightAll=true, StartSel=%c, StopSel=%c".formatted(HIGHLIGHT_START, HIGHLIGHT_STOP);
 
     public static Table<?> resolveTable(Entity entity) {
         return resolveTable(entity.getTable());
@@ -131,10 +148,99 @@ public class JOOQUtils {
         return arrayType.nullable(false).defaultValue(DSL.inline(empty, arrayType));
     }
 
+    public static Condition generateFTSCondition(@NonNull Field<?> left, @NonNull Field<String> right, @NonNull String language) {
+        return matchesTsquery(left, websearchToTsquery(language, right), language);
+    }
+
+    /**
+     * Matches when the column matches any of the values, compared like the FTS condition.
+     */
+    public static Condition fullTextMatchesAny(@NonNull Field<?> column, @NonNull List<Field<String>> values,
+            @NonNull String language) {
+        return matchesTsquery(prefixSearchNormalize(column), anyOfTsquery(values, language), language);
+    }
+
     @Allow.PlainSQL
-    public static Condition generateFTSCondition(@NonNull Field<?> left, @NonNull Field<?> right, @NonNull String language) {
-        var langParam = DSL.inline(language);
-        return DSL.condition("to_tsvector(?, ?) @@ websearch_to_tsquery(?, ?)", langParam, left, langParam, right);
+    private static Condition matchesTsquery(Field<?> left, Field<Object> query, String language) {
+        return DSL.condition("to_tsvector(?, ?) @@ ?", DSL.inline(language), left, query);
+    }
+
+    private static Field<Object> anyOfTsquery(List<Field<String>> values, String language) {
+        return values.stream()
+                // Normalized, just like in the FTS condition
+                .map(v -> websearchToTsquery(language, prefixSearchNormalize(v)))
+                .reduce(JOOQUtils::tsqueryOr)
+                .orElseThrow(() -> new IllegalArgumentException("Needs at least one search value"));
+    }
+
+    public static Field<Object> websearchToTsquery(@NonNull String language, @NonNull Field<String> query) {
+        return DSL.function(DSL.name("websearch_to_tsquery"), TSQUERY, DSL.inline(language), query);
+    }
+
+    @Allow.PlainSQL
+    private static Field<Object> tsqueryOr(Field<Object> left, Field<Object> right) {
+        return DSL.field("(? || ?)", TSQUERY, left, right);
+    }
+
+    public static @NonNull String ftsLanguage(@NonNull Locale locale) {
+        return locale.getDisplayLanguage(Locale.ENGLISH);
+    }
+
+    /**
+     * Marks every match of the given values in the requested column with HIGHLIGHT_START/HIGHLIGHT_STOP.
+     */
+    public static Field<String> headline(@NonNull Field<?> column,
+                                         @NonNull List<Field<String>> values,
+                                         @NonNull String language) {
+        return DSL.function(DSL.name("ts_headline"), SQLDataType.CLOB,
+                headlineConfig(language), column, anyOfTsquery(values, language), DSL.inline(HEADLINE_OPTIONS));
+    }
+
+    /**
+     * The name of the text search configuration, in the extensions schema, that highlights full-text matches in
+     * the given language regardless of accents.
+     */
+    public static @NonNull String headlineConfigName(@NonNull String language) {
+        return "contentgrid_" + language.toLowerCase(Locale.ROOT);
+    }
+
+    private static Field<Object> headlineConfig(String language) {
+        var oid = DSL.field(DSL.name("oid"));
+        var cfgNamespace = DSL.field(DSL.name("cfgnamespace"));
+        var cfgName = DSL.field(DSL.name("cfgname"), String.class);
+        var accentInsensitive = DSL.field(DSL.select(DSL.cast(oid, REGCONFIG))
+                .from(DSL.table(DSL.name("pg_catalog", "pg_ts_config")))
+                .where(cfgNamespace.eq(DSL.cast(DSL.inline(EXTENSIONS_SCHEMA), REGNAMESPACE)))
+                .and(cfgName.eq(DSL.inline(headlineConfigName(language)))));
+        // Without the accent-insensitive configuration, accented words are not highlighted
+        return DSL.coalesce(accentInsensitive, DSL.cast(DSL.inline(language), REGCONFIG));
+    }
+
+    /**
+     * Marks the whole value of the column with HIGHLIGHT_START/HIGHLIGHT_STOP.
+     */
+    public static Field<String> highlightAll(@NonNull Field<String> column) {
+        return DSL.concat(DSL.inline(String.valueOf(HIGHLIGHT_START)), column,
+                DSL.inline(String.valueOf(HIGHLIGHT_STOP)));
+    }
+
+    /**
+     * Marks the longest of the given prefixes that the column starts with, compared like the prefix search condition.
+     * Null when none of the prefixes match.
+     */
+    public static Field<String> prefixHighlight(@NonNull Field<String> column, @NonNull List<Field<String>> prefixes) {
+        var normalizedColumn = prefixSearchNormalize(column);
+        // Known limitation: assumes normalization keeps the length, so e.g. "æ" -> "ae" shifts the highlight
+        var lengths = prefixes.stream()
+                .<Field<Integer>>map(p -> DSL.when(normalizedColumn.startsWith(prefixSearchNormalize(p)), DSL.length(p)))
+                .toList();
+        // greatest() ignores nulls, so prefixes that don't match drop out
+        var length = DSL.greatest(lengths.getFirst(), lengths.subList(1, lengths.size()).toArray(Field<?>[]::new));
+        return DSL.concat(
+                DSL.inline(String.valueOf(HIGHLIGHT_START)),
+                DSL.left(column, length),
+                DSL.inline(String.valueOf(HIGHLIGHT_STOP)),
+                DSL.substring(column, length.plus(1)));
     }
 
     @Allow.PlainSQL
