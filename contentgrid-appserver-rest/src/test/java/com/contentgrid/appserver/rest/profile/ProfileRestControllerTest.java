@@ -243,6 +243,10 @@ class ProfileRestControllerTest {
                                             name: "length",
                                             type: "long",
                                             readOnly: true
+                                        }],
+                                        "blueprint:search-param": [{
+                                            name: "content~fts",
+                                            type: "full-text"
                                         }]
                                     }
                                 }, {
@@ -448,6 +452,9 @@ class ProfileRestControllerTest {
                                             inline: ["urgent", "review"],
                                             minItems: 0
                                         }
+                                    }, {
+                                        name: "content~fts",
+                                        type: "text"
                                     }, {
                                         name: "_sort",
                                         type: "text",

@@ -1,8 +1,8 @@
 package com.contentgrid.appserver.rest.profile.assembler.hal;
 
 import com.contentgrid.appserver.application.model.searchfilters.AttributeSearchFilter;
-import com.contentgrid.appserver.application.model.searchfilters.BaseAttributeSearchFilter;
 import com.contentgrid.appserver.application.model.searchfilters.FullTextSearchAttributeSearchFilter;
+import com.contentgrid.appserver.application.model.searchfilters.SearchFilter;
 import com.contentgrid.appserver.rest.profile.assembler.BlueprintLinkRelations;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -13,14 +13,15 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
+import org.springframework.hateoas.RepresentationModel;
 import org.springframework.hateoas.server.core.Relation;
 
 @Builder
 @Getter
 @AllArgsConstructor(access = AccessLevel.PRIVATE)
-@EqualsAndHashCode
+@EqualsAndHashCode(callSuper = true)
 @Relation(BlueprintLinkRelations.SEARCH_PARAM_STRING)
-public class ProfileSearchParamRepresentationModel {
+public class ProfileSearchParamRepresentationModel extends RepresentationModel<ProfileSearchParamRepresentationModel> {
 
     String name;
     @JsonInclude(Include.NON_EMPTY)
@@ -56,19 +57,20 @@ public class ProfileSearchParamRepresentationModel {
             return value;
         }
 
-        public static ProfileSearchParamType from(BaseAttributeSearchFilter filter) {
-            // Locales are not relevant for the profile (at the moment?), so we treat both filter types the same way here.
-            if (filter instanceof FullTextSearchAttributeSearchFilter) return FULL_TEXT;
-
-            AttributeSearchFilter attributeSearchFilter = (AttributeSearchFilter) filter;
-            return switch (attributeSearchFilter.getOperation()) {
-                case EXACT -> EXACT;
-                case CONTAINS -> CONTAINS;
-                case PREFIX -> PREFIX;
-                case GREATER_THAN -> GREATER_THAN;
-                case GREATER_THAN_OR_EQUAL -> GREATER_THAN_OR_EQUAL;
-                case LESS_THAN -> LESS_THAN;
-                case LESS_THAN_OR_EQUAL -> LESS_THAN_OR_EQUAL;
+        public static ProfileSearchParamType from(SearchFilter filter) {
+            return switch (filter) {
+                // Locales are not relevant for the profile (at the moment?), so we treat both filter types the same way here.
+                case FullTextSearchAttributeSearchFilter fts -> FULL_TEXT;
+                case AttributeSearchFilter attrFilter -> switch (attrFilter.getOperation()) {
+                    case EXACT -> EXACT;
+                    case CONTAINS -> CONTAINS;
+                    case PREFIX -> PREFIX;
+                    case GREATER_THAN -> GREATER_THAN;
+                    case GREATER_THAN_OR_EQUAL -> GREATER_THAN_OR_EQUAL;
+                    case LESS_THAN -> LESS_THAN;
+                    case LESS_THAN_OR_EQUAL -> LESS_THAN_OR_EQUAL;
+                };
+                default -> null;
             };
         }
     }

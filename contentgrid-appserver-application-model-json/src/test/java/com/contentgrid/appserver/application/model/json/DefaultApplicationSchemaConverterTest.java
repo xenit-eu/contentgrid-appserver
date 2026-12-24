@@ -11,6 +11,9 @@ import static uk.co.datumedge.hamcrest.json.SameJSONAs.sameJSONAs;
 
 import com.contentgrid.appserver.application.model.Application;
 import com.contentgrid.appserver.application.model.Constraint;
+import com.contentgrid.appserver.application.model.propertypath.PropertyPath;
+import com.contentgrid.appserver.application.model.searchfilters.AttributeSearchFilter;
+import com.contentgrid.appserver.application.model.searchfilters.AttributeSearchFilter.Operation;
 import com.contentgrid.appserver.application.model.settings.ApplicationSettings;
 import com.contentgrid.appserver.application.model.settings.database.DatabaseSettings;
 import com.contentgrid.appserver.application.model.settings.encryption.ContentEncryptionSettings;
@@ -27,6 +30,7 @@ import com.contentgrid.appserver.application.model.values.ApplicationName;
 import com.contentgrid.appserver.application.model.values.AttributeName;
 import com.contentgrid.appserver.application.model.values.ColumnName;
 import com.contentgrid.appserver.application.model.values.EntityName;
+import com.contentgrid.appserver.application.model.values.FilterName;
 import com.contentgrid.appserver.application.model.values.LinkName;
 import com.contentgrid.appserver.application.model.values.PathSegmentName;
 import com.contentgrid.appserver.application.model.values.RelationName;
@@ -40,8 +44,11 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class DefaultApplicationSchemaConverterTest {
@@ -523,6 +530,101 @@ class DefaultApplicationSchemaConverterTest {
                     "settings": {}
                 }
                 """));
+    }
+
+    public static Stream<Arguments> searchFilter_ownerPath() {
+        return Stream.of(
+                Arguments.argumentSet("default ownerPath", PropertyPath.toAttribute(AttributeName.of("test_attr")), ""),
+                Arguments.argumentSet("ownerPath to entity itself", null, "\"virtualOwnerPath\": [],"),
+                Arguments.argumentSet("ownerPath to other attribute", PropertyPath.toAttribute(AttributeName.of("second_attr")), "\"virtualOwnerPath\": [{ \"type\": \"attr\", \"name\": \"second_attr\" }],")
+        );
+    }
+
+    @ParameterizedTest
+    @MethodSource
+    void searchFilter_ownerPath(PropertyPath ownerPath, String jsonData) {
+        var app = Application.builder()
+                .name(ApplicationName.of("Test Application"))
+                .entity(Entity.builder()
+                        .name(EntityName.of("test"))
+                        .table(TableName.of("test"))
+                        .pathSegment(PathSegmentName.of("tests"))
+                        .linkName(LinkName.of("test"))
+                        .attribute(SimpleAttribute.builder()
+                                .name(AttributeName.of("test_attr"))
+                                .type(Type.TEXT)
+                                .column(ColumnName.of("test_column"))
+                                .build())
+                        .attribute(SimpleAttribute.builder()
+                                .name(AttributeName.of("second_attr"))
+                                .type(Type.TEXT)
+                                .column(ColumnName.of("second_column"))
+                                .build())
+                        .searchFilter(AttributeSearchFilter.builder()
+                                .name(FilterName.of("test_attr~eq"))
+                                .attributePath(PropertyPath.toAttribute(AttributeName.of("test_attr")))
+                                .ownerPath(ownerPath)
+                                .operation(Operation.EXACT)
+                                .build()
+                        )
+                        .build())
+                .build();
+
+        var converter = new DefaultApplicationSchemaConverter();
+
+        var out = new ByteArrayOutputStream();
+        converter.toJson(app, out);
+        var json = out.toString(StandardCharsets.UTF_8);
+
+        assertThat(json, sameJSONAs("""
+                {
+                    "$schema": "https://contentgrid.cloud/schemas/application-schema.json",
+                    "applicationName": "Test Application",
+                    "version": "1.0.0",
+                    "entities": [
+                        {
+                            "name": "test",
+                            "table": "test",
+                            "pathSegment": "tests",
+                            "linkName": "test",
+                            "primaryKey":
+                                {
+                                    "name": "id",
+                                    "type": "simple",
+                                    "dataType": "uuid",
+                                    "columnName": "id",
+                                    "flags": [
+                                        "readOnly"
+                                    ]
+                                },
+                            "attributes": [
+                              {
+                                  "type": "simple",
+                                  "dataType": "text",
+                                  "name": "test_attr",
+                                  "columnName": "test_column"
+                              },
+                              {
+                                  "type": "simple",
+                                  "dataType": "text",
+                                  "name": "second_attr",
+                                  "columnName": "second_column"
+                              }
+                            ],
+                            "searchFilters": [
+                              {
+                                "name": "test_attr~eq",
+                                %s
+                                "attributePath": [{"type":  "attr", "name": "test_attr"}],
+                                "type": "exact"
+                              }
+                            ]
+                        }
+                    ],
+                    "relations": [],
+                    "settings": {}
+                }
+                """.formatted(jsonData)));
     }
 
     private static Entity getEntity(String name, String description, String table) {
