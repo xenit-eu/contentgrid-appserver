@@ -3,17 +3,13 @@ package com.contentgrid.appserver.rest.profile.assembler.hal;
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.methodOn;
 
-import com.contentgrid.appserver.application.model.Application;
 import com.contentgrid.appserver.application.model.Entity;
-import com.contentgrid.appserver.application.model.i18n.UserLocales;
+import com.contentgrid.appserver.application.model.attributes.Attribute;
+import com.contentgrid.appserver.application.model.relations.Relation;
 import com.contentgrid.appserver.rest.entity.EntityRestController;
-import com.contentgrid.appserver.rest.profile.assembler.hal.ProfileEntityRepresentationModelAssembler.Context;
 import com.contentgrid.appserver.rest.hal.forms.HalFormsTemplate;
-import com.contentgrid.appserver.rest.hal.forms.HalFormsTemplateGenerator;
-import com.contentgrid.appserver.rest.hal.links.factory.LinkFactoryProvider;
 import com.contentgrid.appserver.rest.hal.links.factory.LinkFactoryProvider.CollectionParameters;
 import com.contentgrid.hateoas.spring.server.RepresentationModelContextAssembler;
-import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.hateoas.IanaLinkRelations;
 import org.springframework.hateoas.Link;
@@ -22,32 +18,20 @@ import org.springframework.stereotype.Component;
 
 @Component
 @RequiredArgsConstructor
-public class ProfileEntityRepresentationModelAssembler implements RepresentationModelContextAssembler<Entity, ProfileEntityRepresentationModel, Context> {
+public class ProfileEntityRepresentationModelAssembler implements RepresentationModelContextAssembler<Entity, ProfileEntityRepresentationModel, AppContext> {
 
-    private final ProfileAttributeRepresentationModelAssembler attributeAssembler = new ProfileAttributeRepresentationModelAssembler();
-    private final ProfileRelationRepresentationModelAssembler relationAssembler = new ProfileRelationRepresentationModelAssembler();
-
-    public record Context(Application application, UserLocales userLocales, LinkFactoryProvider linkFactoryProvider) {
-        public HalFormsTemplateGenerator templateGenerator() {
-            return new HalFormsTemplateGenerator(application(), userLocales(), linkFactoryProvider());
-        }
-    }
+    private final RepresentationModelContextAssembler<Attribute, ProfileAttributeRepresentationModel, EntityContext> attributeAssembler;
+    private final RepresentationModelContextAssembler<Relation, ProfileRelationRepresentationModel, AppContext> relationAssembler;
 
     @Override
-    public ProfileEntityRepresentationModel toModel(Entity entity, Context context) {
+    public ProfileEntityRepresentationModel toModel(Entity entity, AppContext context) {
         var translation = entity.getTranslations(context.userLocales());
         var result = ProfileEntityRepresentationModel.builder()
                 .name(entity.getName().getValue())
                 .title(translation.getSingularName())
                 .description(translation.getDescription())
-                .attributes(entity.getAllAttributes().stream()
-                        .map(attribute -> attributeAssembler.toModel(context, entity, attribute))
-                        .flatMap(Optional::stream)
-                        .toList())
-                .relations(context.application().getRelationsForSourceEntity(entity).stream()
-                        .map(relation -> relationAssembler.toModel(context, relation))
-                        .flatMap(Optional::stream)
-                        .toList())
+                .attributes(attributeAssembler.toCollectionModel(entity.getAllAttributes(), context.withEntity(entity.getName())))
+                .relations(relationAssembler.toCollectionModel(context.application().getRelationsForSourceEntity(entity), context))
                 .build();
         var collectionLink = context.linkFactoryProvider().toCollection(entity.getName(), CollectionParameters.defaults())
                 .withRel(IanaLinkRelations.DESCRIBES)
@@ -70,7 +54,7 @@ public class ProfileEntityRepresentationModelAssembler implements Representation
         return result;
     }
 
-    private Link getEntityItemLink(Entity entity, Context context) {
+    private Link getEntityItemLink(Entity entity, AppContext context) {
         return linkTo(methodOn(EntityRestController.class)
                 .getEntity(context.application(), entity.getPathSegment(), null, null, null, null, null, null))
                 .withRel(IanaLinkRelations.DESCRIBES)

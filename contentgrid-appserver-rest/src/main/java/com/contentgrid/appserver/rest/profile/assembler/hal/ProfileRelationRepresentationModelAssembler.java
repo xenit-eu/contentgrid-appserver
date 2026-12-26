@@ -6,18 +6,21 @@ import com.contentgrid.appserver.application.model.relations.OneToManyRelation;
 import com.contentgrid.appserver.application.model.relations.Relation;
 import com.contentgrid.appserver.application.model.relations.flags.HiddenEndpointFlag;
 import com.contentgrid.appserver.rest.profile.assembler.BlueprintLinkRelations;
-import com.contentgrid.appserver.rest.profile.assembler.hal.ProfileEntityRepresentationModelAssembler.Context;
-import java.util.Optional;
 import lombok.RequiredArgsConstructor;
+import org.springframework.hateoas.CollectionModel;
+import org.springframework.stereotype.Component;
 
+@Component
 @RequiredArgsConstructor
-public class ProfileRelationRepresentationModelAssembler {
+public class ProfileRelationRepresentationModelAssembler extends
+        FilteredRepresentationModelContextAssembler<Relation, ProfileRelationRepresentationModel, AppContext> {
 
-    public Optional<ProfileRelationRepresentationModel> toModel(Context context, Relation relation) {
+    @Override
+    public ProfileRelationRepresentationModel toModel(Relation relation, AppContext context) {
         var sourceEndPoint = relation.getSourceEndPoint();
         if (sourceEndPoint.hasFlag(HiddenEndpointFlag.class)) {
             // ignore hidden endpoints
-            return Optional.empty();
+            return null;
         }
 
         var isManySourcePerTarget = relation instanceof ManyToOneRelation || relation instanceof ManyToManyRelation;
@@ -39,7 +42,12 @@ public class ProfileRelationRepresentationModelAssembler {
                         .withName(null)
         );
 
-        return Optional.of(relationModel);
+        return relationModel;
     }
 
+    @Override
+    public CollectionModel<ProfileRelationRepresentationModel> toCollectionModel(Iterable<? extends Relation> entities,
+            AppContext context) {
+        return super.toCollectionModel(entities, context).withFallbackType(ProfileRelationRepresentationModel.class);
+    }
 }

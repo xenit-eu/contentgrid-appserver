@@ -15,6 +15,7 @@ import lombok.Builder;
 import lombok.EqualsAndHashCode;
 import lombok.Getter;
 import lombok.NonNull;
+import org.springframework.hateoas.CollectionModel;
 import org.springframework.hateoas.RepresentationModel;
 import org.springframework.hateoas.server.core.Relation;
 
@@ -45,7 +46,7 @@ public class ProfileAttributeRepresentationModel extends RepresentationModel<Pro
 
     @JsonIgnore
     @Builder.Default
-    private final Collection<ProfileSearchParamRepresentationModel> searchParams = List.of();
+    private final CollectionModel<ProfileSearchParamRepresentationModel> searchParams = CollectionModel.empty(ProfileSearchParamRepresentationModel.class);
 
     @JsonIgnore
     @Builder.Default
@@ -61,7 +62,7 @@ public class ProfileAttributeRepresentationModel extends RepresentationModel<Pro
     public Embedded getEmbeddeds() {
         return Embedded.in(this, false)
                 .add(constraints, ProfileAttributeConstraintRepresentationModel.class)
-                .add(searchParams, ProfileSearchParamRepresentationModel.class)
+                .add(searchParams)
                 .add(attributes, ProfileAttributeRepresentationModel.class)
                 .build();
     }
