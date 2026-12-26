@@ -43,12 +43,18 @@ public class ProfileEntityRepresentationModel extends
     @Builder.Default
     private final CollectionModel<ProfileRelationRepresentationModel> relations = CollectionModel.empty(ProfileRelationRepresentationModel.class);
 
+    @JsonIgnore
+    @With
+    @Builder.Default
+    private final CollectionModel<ProfileSearchParamRepresentationModel> searchParams = CollectionModel.empty(ProfileSearchParamRepresentationModel.class);
+
     @JsonUnwrapped
     @JsonProperty
     public Embedded getEmbeddeds() {
         return Embedded.in(this, false)
                 .add(attributes)
                 .add(relations)
+                .add(searchParams)
                 .build();
     }
 }

@@ -32,7 +32,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class ProfileAttributeRepresentationModelAssembler extends FilteredRepresentationModelContextAssembler<Attribute, ProfileAttributeRepresentationModel, EntityContext> {
 
-    private final RepresentationModelContextAssembler<SearchFilter, ProfileSearchParamRepresentationModel, PropertyContext> searchParamAssembler;
+    private final RepresentationModelContextAssembler<SearchFilter, ProfileSearchParamRepresentationModel, EntityContext> searchParamAssembler;
 
     @Override
     public ProfileAttributeRepresentationModel toModel(Attribute attribute, EntityContext context) {

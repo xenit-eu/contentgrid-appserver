@@ -471,6 +471,10 @@ class HalFormsTemplateGeneratorTest {
                         assertThat(options.getMaxItems()).isOne();
                     });
                 },
+                customerEq -> {
+                    assertThat(customerEq.getName()).isEqualTo("customer~eq");
+                    assertThat(customerEq.getType()).isEqualTo(HtmlInputType.TEXT_VALUE);
+                },
                 customerName -> {
                     assertThat(customerName.getName()).isEqualTo("customer.name~prefix");
                     assertThat(customerName.getType()).isEqualTo(HtmlInputType.TEXT_VALUE);
@@ -530,6 +534,14 @@ class HalFormsTemplateGeneratorTest {
                         assertThat(options.getMinItems()).isZero();
                         assertThat(options.getMaxItems()).isOne();
                     });
+                },
+                contentFts -> {
+                    assertThat(contentFts.getName()).isEqualTo("content~fts");
+                    assertThat(contentFts.getType()).isEqualTo(HtmlInputType.TEXT_VALUE);
+                },
+                fts -> {
+                    assertThat(fts.getName()).isEqualTo("~fts");
+                    assertThat(fts.getType()).isEqualTo(HtmlInputType.TEXT_VALUE);
                 },
                 sort -> {
                     assertThat(sort.getName()).isEqualTo(EncodedCursorPaginationHandlerMethodArgumentResolver.SORT_NAME);
