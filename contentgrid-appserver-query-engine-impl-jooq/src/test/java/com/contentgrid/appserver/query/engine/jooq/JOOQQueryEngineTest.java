@@ -37,6 +37,7 @@ import com.contentgrid.appserver.application.model.relations.flags.HiddenEndpoin
 import com.contentgrid.appserver.application.model.relations.flags.RequiredEndpointFlag;
 import com.contentgrid.appserver.application.model.searchfilters.AttributeSearchFilter;
 import com.contentgrid.appserver.application.model.searchfilters.AttributeSearchFilter.Operation;
+import com.contentgrid.appserver.application.model.searchfilters.FullTextSearchAttributeSearchFilter;
 import com.contentgrid.appserver.application.model.sortable.SortableField;
 import com.contentgrid.appserver.application.model.values.ApplicationName;
 import com.contentgrid.appserver.application.model.values.AttributeName;
@@ -68,7 +69,11 @@ import com.contentgrid.appserver.query.engine.api.data.AttributeData;
 import com.contentgrid.appserver.query.engine.api.data.CompositeAttributeData;
 import com.contentgrid.appserver.query.engine.api.data.EntityCreateData;
 import com.contentgrid.appserver.query.engine.api.data.EntityData;
+import com.contentgrid.appserver.query.engine.api.data.HighlightData;
+import com.contentgrid.appserver.query.engine.api.data.HighlightResult;
+import com.contentgrid.appserver.query.engine.api.data.MatchContext;
 import com.contentgrid.appserver.query.engine.api.data.OffsetData;
+import com.contentgrid.appserver.query.engine.api.data.Range;
 import com.contentgrid.appserver.query.engine.api.data.SimpleAttributeData;
 import com.contentgrid.appserver.query.engine.api.data.SortData;
 import com.contentgrid.appserver.query.engine.api.data.SortData.Direction;
@@ -92,21 +97,25 @@ import com.contentgrid.thunx.predicates.model.Comparison;
 import com.contentgrid.thunx.predicates.model.LogicalOperation;
 import com.contentgrid.thunx.predicates.model.NumericFunction;
 import com.contentgrid.thunx.predicates.model.Scalar;
+import com.contentgrid.thunx.predicates.model.SetValue;
 import com.contentgrid.thunx.predicates.model.SymbolicReference;
 import com.contentgrid.thunx.predicates.model.ThunkExpression;
 import com.contentgrid.thunx.predicates.model.Variable;
 import com.fasterxml.uuid.Generators;
-import com.fasterxml.uuid.impl.TimeBasedEpochRandomGenerator;
+import com.fasterxml.uuid.impl.TimeBasedEpochGenerator;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Stream;
 import org.assertj.core.api.InstanceOfAssertFactories;
+import org.jooq.Allow;
 import org.jooq.DSLContext;
 import org.jooq.impl.DSL;
 import org.junit.jupiter.api.AfterEach;
@@ -116,6 +125,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
@@ -306,6 +316,11 @@ class JOOQQueryEngineTest {
             .type(Type.TEXT)
             .build();
 
+    private static final FullTextSearchAttributeSearchFilter PRODUCT_DESCRIPTION_FTS = FullTextSearchAttributeSearchFilter.builder()
+            .name(FilterName.of("description~fts"))
+            .attribute(PRODUCT_DESCRIPTION)
+            .locale(Locale.ENGLISH)
+            .build();
 
     private static final Entity PRODUCT = Entity.builder()
             .name(EntityName.of("product"))
@@ -319,6 +334,7 @@ class JOOQQueryEngineTest {
                     .name(FilterName.of("code"))
                     .attribute(PRODUCT_CODE)
                     .build())
+            .searchFilter(PRODUCT_DESCRIPTION_FTS)
             .build();
 
     private static final Entity ADDRESS = Entity.builder()
@@ -426,7 +442,8 @@ class JOOQQueryEngineTest {
             .relation(PERSON_ADDRESSES)
             .build();
 
-    private static final TimeBasedEpochRandomGenerator UUID_GENERATOR = Generators.timeBasedEpochRandomGenerator();
+    // Monotonic, so the ids sort in the order they are declared
+    private static final TimeBasedEpochGenerator UUID_GENERATOR = Generators.timeBasedEpochGenerator();
 
     private static final EntityId ALICE_ID = EntityId.of(UUID_GENERATOR.generate());
     private static final EntityId BOB_ID = EntityId.of(UUID_GENERATOR.generate());
@@ -581,7 +598,7 @@ class JOOQQueryEngineTest {
                 .execute();
         dslContext.insertInto(DSL.table(DSL.name("product")),
                         DSL.field(DSL.name("id"), UUID.class), DSL.field(DSL.name("code"), String.class), DSL.field(DSL.name("description"), String.class))
-                .values(PRODUCT1_ID.getValue(), "code_1", "test description")
+                .values(PRODUCT1_ID.getValue(), "code_1", "test description to be queried")
                 .values(PRODUCT2_ID.getValue(), "code_2", "")
                 .values(PRODUCT3_ID.getValue(), "code_3", null)
                 .execute();
@@ -597,7 +614,7 @@ class JOOQQueryEngineTest {
     }
 
     void assertEntitiesUnchanged(Entity entity, List<EntityId> expected) {
-        var results = queryEngine.findAll(APPLICATION, entity, Scalar.of(true), null, DEFAULT_PAGE_DATA);
+        var results = queryEngine.findAll(APPLICATION, entity, Scalar.of(true), null, DEFAULT_PAGE_DATA, List.of());
         var resultList = results.getEntities().stream().map(EntityData::getId).toList();
         assertEquals(expected.size(), resultList.size());
         assertTrue(resultList.containsAll(expected));
@@ -813,7 +830,7 @@ class JOOQQueryEngineTest {
     @ParameterizedTest
     @MethodSource("validExpressions")
     void findAllValidExpression(ThunkExpression<Boolean> expression) {
-        var slice = queryEngine.findAll(APPLICATION, INVOICE, expression, null, DEFAULT_PAGE_DATA);
+        var slice = queryEngine.findAll(APPLICATION, INVOICE, expression, null, DEFAULT_PAGE_DATA, List.of());
         var results = slice.getEntities();
 
         assertThat(results).extracting(EntityData::getId)
@@ -908,7 +925,311 @@ class JOOQQueryEngineTest {
     @ParameterizedTest
     @MethodSource("invalidExpressions")
     void findAllInvalidExpression(ThunkExpression<Boolean> expression) {
-        assertThrows(InvalidThunkExpressionException.class, () -> queryEngine.findAll(APPLICATION, INVOICE, expression, null, DEFAULT_PAGE_DATA));
+        assertThrows(InvalidThunkExpressionException.class, () -> queryEngine.findAll(APPLICATION, INVOICE, expression, null, DEFAULT_PAGE_DATA, List.of()));
+    }
+
+    private static ThunkExpression<Boolean> productDescriptionFts(String value) {
+        return SearchComparison.contentGridFullTextSearchMatch(
+                SymbolicReference.of(ENTITY_VAR, SymbolicReference.path("description")),
+                Scalar.of(value), Locale.ENGLISH);
+    }
+
+    @Test
+    void findAllFullTextSearchWithHighlights() {
+        var expression = productDescriptionFts("query");
+        var highlights = List.of(new HighlightData(PRODUCT_DESCRIPTION_FTS.getName(), expression));
+
+        var slice = queryEngine.findAll(APPLICATION, PRODUCT, expression, null, DEFAULT_PAGE_DATA, highlights);
+
+        assertThat(slice.getEntities()).extracting(EntityData::getId).containsExactly(PRODUCT1_ID);
+        // "query" matches the stemmed variant "queried"
+        assertThat(slice.getHighlights()).containsExactly(Map.entry(PRODUCT1_ID, List.of(
+                new HighlightResult(PRODUCT_DESCRIPTION_FTS.getName(), false, List.of(
+                        new MatchContext("test description to be queried", 0, null, List.of(new Range(23, 30)), null)
+                ))
+        )));
+    }
+
+    @Test
+    void findAllFullTextSearchWithHighlightsMultipleValues() {
+        var expression = LogicalOperation.disjunction(List.of(
+                productDescriptionFts("query"),
+                productDescriptionFts("descriptions")
+        ));
+        var highlights = List.of(new HighlightData(PRODUCT_DESCRIPTION_FTS.getName(), expression));
+
+        var slice = queryEngine.findAll(APPLICATION, PRODUCT, expression, null, DEFAULT_PAGE_DATA, highlights);
+
+        // All values of one search parameter are marked in a single result
+        assertThat(slice.getHighlights()).containsExactly(Map.entry(PRODUCT1_ID, List.of(
+                new HighlightResult(PRODUCT_DESCRIPTION_FTS.getName(), false, List.of(
+                        new MatchContext("test description to be queried", 0, null,
+                                List.of(new Range(5, 16), new Range(23, 30)), null)
+                ))
+        )));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"cafe", "café"})
+    void findAllFullTextSearchWithHighlightsIgnoresAccents(String value) {
+        var description = "Café Central, the café near the station";
+        dslContext.update(DSL.table(DSL.name("product")))
+                .set(DSL.field(DSL.name("description"), String.class), description)
+                .where(DSL.field(DSL.name("id"), UUID.class).eq(PRODUCT2_ID.getValue()))
+                .execute();
+        var expression = productDescriptionFts(value);
+        var highlights = List.of(new HighlightData(PRODUCT_DESCRIPTION_FTS.getName(), expression));
+
+        var slice = queryEngine.findAll(APPLICATION, PRODUCT, expression, null, DEFAULT_PAGE_DATA, highlights);
+
+        assertThat(slice.getHighlights()).containsExactly(Map.entry(PRODUCT2_ID, List.of(
+                new HighlightResult(PRODUCT_DESCRIPTION_FTS.getName(), false, List.of(
+                        new MatchContext(description, 0, null, List.of(new Range(0, 4), new Range(18, 22)), null)
+                ))
+        )));
+    }
+
+    @Test
+    @Allow.PlainSQL
+    void findAllFullTextSearchWithHighlightsWithoutAccentInsensitiveConfig() {
+        dslContext.execute(DSL.sql("DROP TEXT SEARCH CONFIGURATION {0};",
+                DSL.name("extensions", JOOQUtils.headlineConfigName("English"))));
+        var expression = productDescriptionFts("query");
+        var highlights = List.of(new HighlightData(PRODUCT_DESCRIPTION_FTS.getName(), expression));
+
+        var slice = queryEngine.findAll(APPLICATION, PRODUCT, expression, null, DEFAULT_PAGE_DATA, highlights);
+
+        assertThat(slice.getHighlights()).containsExactly(Map.entry(PRODUCT1_ID, List.of(
+                new HighlightResult(PRODUCT_DESCRIPTION_FTS.getName(), false, List.of(
+                        new MatchContext("test description to be queried", 0, null, List.of(new Range(23, 30)), null)
+                ))
+        )));
+    }
+
+    @Test
+    void findAllWithHighlightsOmitsEntitiesWithoutMatch() {
+        // Every product is returned, but only PRODUCT1 has a description containing the term
+        var highlights = List.of(new HighlightData(PRODUCT_DESCRIPTION_FTS.getName(), productDescriptionFts("query")));
+
+        var slice = queryEngine.findAll(APPLICATION, PRODUCT, TRUE_EXPRESSION, null, DEFAULT_PAGE_DATA, highlights);
+
+        assertThat(slice.getEntities()).extracting(EntityData::getId)
+                .containsExactlyInAnyOrder(PRODUCT1_ID, PRODUCT2_ID, PRODUCT3_ID);
+        assertThat(slice.getHighlights()).containsOnlyKeys(PRODUCT1_ID);
+    }
+
+    @Test
+    void findAllWithUnsupportedHighlightReturnsNoHighlights() {
+        var expression = Comparison.notEqual(
+                SymbolicReference.of(ENTITY_VAR, SymbolicReference.path("code")),
+                Scalar.of("code_2"));
+        var highlights = List.of(new HighlightData(FilterName.of("code~not"), expression));
+
+        var slice = queryEngine.findAll(APPLICATION, PRODUCT, expression, null, DEFAULT_PAGE_DATA, highlights);
+
+        assertThat(slice.getEntities()).extracting(EntityData::getId).containsExactlyInAnyOrder(PRODUCT1_ID, PRODUCT3_ID);
+        assertThat(slice.getHighlights()).isEmpty();
+    }
+
+    private static final FilterName PRODUCT_CODE_FILTER = FilterName.of("code");
+    private static final FilterName PRODUCT_DESCRIPTION_PREFIX_FILTER = FilterName.of("description~prefix");
+
+    private static ThunkExpression<Boolean> productDescriptionPrefix(String value) {
+        return SearchComparison.contentGridPrefixSearchMatch(
+                SymbolicReference.of(ENTITY_VAR, SymbolicReference.path("description")),
+                Scalar.of(value));
+    }
+
+    private static HighlightResult wholeValueHighlight(FilterName filter, String value) {
+        return new HighlightResult(filter, false, List.of(
+                new MatchContext(value, 0, null, List.of(new Range(0, value.length())), null)));
+    }
+
+    @Test
+    void findAllExactMatchWithHighlights() {
+        var expression = Comparison.areEqual(
+                SymbolicReference.of(ENTITY_VAR, SymbolicReference.path("code")),
+                Scalar.of("code_1"));
+        var highlights = List.of(new HighlightData(PRODUCT_CODE_FILTER, expression));
+
+        var slice = queryEngine.findAll(APPLICATION, PRODUCT, expression, null, DEFAULT_PAGE_DATA, highlights);
+
+        assertThat(slice.getHighlights()).containsExactly(
+                Map.entry(PRODUCT1_ID, List.of(wholeValueHighlight(PRODUCT_CODE_FILTER, "code_1"))));
+    }
+
+    @Test
+    void findAllExactMatchMultipleValuesWithHighlights() {
+        var expression = Comparison.in(
+                SymbolicReference.of(ENTITY_VAR, SymbolicReference.path("code")),
+                new SetValue(Set.of(Scalar.of("code_1"), Scalar.of("code_2"))));
+        var highlights = List.of(new HighlightData(PRODUCT_CODE_FILTER, expression));
+
+        var slice = queryEngine.findAll(APPLICATION, PRODUCT, expression, null, DEFAULT_PAGE_DATA, highlights);
+
+        assertThat(slice.getHighlights()).containsOnly(
+                Map.entry(PRODUCT1_ID, List.of(wholeValueHighlight(PRODUCT_CODE_FILTER, "code_1"))),
+                Map.entry(PRODUCT2_ID, List.of(wholeValueHighlight(PRODUCT_CODE_FILTER, "code_2"))));
+    }
+
+    @Test
+    void findAllPrefixSearchWithHighlights() {
+        // The prefix is compared case- and accent-insensitively, so it matches "test"
+        var expression = productDescriptionPrefix("TÉST");
+        var highlights = List.of(new HighlightData(PRODUCT_DESCRIPTION_PREFIX_FILTER, expression));
+
+        var slice = queryEngine.findAll(APPLICATION, PRODUCT, expression, null, DEFAULT_PAGE_DATA, highlights);
+
+        assertThat(slice.getHighlights()).containsExactly(Map.entry(PRODUCT1_ID, List.of(
+                new HighlightResult(PRODUCT_DESCRIPTION_PREFIX_FILTER, false, List.of(
+                        new MatchContext("test description to be queried", 0, null, List.of(new Range(0, 4)), null)
+                ))
+        )));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            // Only the matching prefix is highlighted
+            "test, testing, 4",
+            "testing, test, 4",
+            // The longest matching prefix wins
+            "test, test d, 6",
+            "test d, test, 6",
+    })
+    void findAllPrefixSearchMultipleValuesWithHighlights(String first, String second, int end) {
+        var expression = LogicalOperation.disjunction(List.of(
+                productDescriptionPrefix(first),
+                productDescriptionPrefix(second)
+        ));
+        var highlights = List.of(new HighlightData(PRODUCT_DESCRIPTION_PREFIX_FILTER, expression));
+
+        var slice = queryEngine.findAll(APPLICATION, PRODUCT, expression, null, DEFAULT_PAGE_DATA, highlights);
+
+        assertThat(slice.getHighlights()).containsExactly(Map.entry(PRODUCT1_ID, List.of(
+                new HighlightResult(PRODUCT_DESCRIPTION_PREFIX_FILTER, false, List.of(
+                        new MatchContext("test description to be queried", 0, null, List.of(new Range(0, end)), null)
+                ))
+        )));
+    }
+
+    private static final FilterName PRODUCTS_CODE_FILTER = FilterName.of("products.code");
+
+    private static SymbolicReference productsPath(String attribute) {
+        return productsPath("x", attribute);
+    }
+
+    private static SymbolicReference productsPath(String variable, String attribute) {
+        return SymbolicReference.of(ENTITY_VAR, SymbolicReference.path("products"), SymbolicReference.pathVar(variable),
+                SymbolicReference.path(attribute));
+    }
+
+    private static MatchContext relatedContext(String value, Range range, EntityName entity, EntityId id) {
+        return new MatchContext(value, 0, null, List.of(range), EntityIdentity.forEntity(entity, id));
+    }
+
+    @Test
+    void findAllExactMatchOverToManyRelationWithHighlights() {
+        var expression = Comparison.in(productsPath("code"),
+                new SetValue(Set.of(Scalar.of("code_1"), Scalar.of("code_2"))));
+        var highlights = List.of(new HighlightData(PRODUCTS_CODE_FILTER, expression));
+
+        var slice = queryEngine.findAll(APPLICATION, INVOICE, expression, null, DEFAULT_PAGE_DATA, highlights);
+
+        // Each matching product gets its own context, in id order
+        assertThat(slice.getHighlights()).containsExactly(Map.entry(INVOICE1_ID, List.of(
+                new HighlightResult(PRODUCTS_CODE_FILTER, false, List.of(
+                        relatedContext("code_1", new Range(0, 6), PRODUCT.getName(), PRODUCT1_ID),
+                        relatedContext("code_2", new Range(0, 6), PRODUCT.getName(), PRODUCT2_ID)
+                ))
+        )));
+    }
+
+    @Test
+    void findAllOverToManyRelationHighlightsOnlyMatchingRelatedEntities() {
+        // PRODUCT1 is linked to INVOICE1 too, but doesn't match
+        var expression = Comparison.areEqual(productsPath("code"), Scalar.of("code_2"));
+        var highlights = List.of(new HighlightData(PRODUCTS_CODE_FILTER, expression));
+
+        var slice = queryEngine.findAll(APPLICATION, INVOICE, expression, null, DEFAULT_PAGE_DATA, highlights);
+
+        assertThat(slice.getHighlights()).containsExactly(Map.entry(INVOICE1_ID, List.of(
+                new HighlightResult(PRODUCTS_CODE_FILTER, false, List.of(
+                        relatedContext("code_2", new Range(0, 6), PRODUCT.getName(), PRODUCT2_ID)
+                ))
+        )));
+    }
+
+    @Test
+    void findAllPrefixSearchMultipleValuesOverToManyRelationWithHighlights() {
+        var filter = FilterName.of("products.code~prefix");
+        // Each value matches a different product; like the search filters do, each value has its own variable
+        var expression = LogicalOperation.disjunction(List.of(
+                SearchComparison.contentGridPrefixSearchMatch(productsPath("x", "code"), Scalar.of("code_1")),
+                SearchComparison.contentGridPrefixSearchMatch(productsPath("y", "code"), Scalar.of("code_2"))
+        ));
+        var highlights = List.of(new HighlightData(filter, expression));
+
+        var slice = queryEngine.findAll(APPLICATION, INVOICE, expression, null, DEFAULT_PAGE_DATA, highlights);
+
+        assertThat(slice.getHighlights()).containsExactly(Map.entry(INVOICE1_ID, List.of(
+                new HighlightResult(filter, false, List.of(
+                        relatedContext("code_1", new Range(0, 6), PRODUCT.getName(), PRODUCT1_ID),
+                        relatedContext("code_2", new Range(0, 6), PRODUCT.getName(), PRODUCT2_ID)
+                ))
+        )));
+    }
+
+    @Test
+    void findAllFullTextSearchOverToManyRelationWithHighlights() {
+        var filter = FilterName.of("products.description~fts");
+        var expression = SearchComparison.contentGridFullTextSearchMatch(productsPath("description"),
+                Scalar.of("query"), Locale.ENGLISH);
+        var highlights = List.of(new HighlightData(filter, expression));
+
+        var slice = queryEngine.findAll(APPLICATION, INVOICE, expression, null, DEFAULT_PAGE_DATA, highlights);
+
+        assertThat(slice.getHighlights()).containsExactly(Map.entry(INVOICE1_ID, List.of(
+                new HighlightResult(filter, false, List.of(
+                        relatedContext("test description to be queried", new Range(23, 30), PRODUCT.getName(),
+                                PRODUCT1_ID)
+                ))
+        )));
+    }
+
+    @Test
+    void findAllExactMatchOverToOneRelationWithHighlights() {
+        var filter = FilterName.of("customer.name");
+        var expression = Comparison.areEqual(
+                SymbolicReference.of(ENTITY_VAR, SymbolicReference.path("customer"), SymbolicReference.path("name")),
+                Scalar.of("alice"));
+        var highlights = List.of(new HighlightData(filter, expression));
+
+        var slice = queryEngine.findAll(APPLICATION, INVOICE, expression, null, DEFAULT_PAGE_DATA, highlights);
+
+        assertThat(slice.getHighlights()).containsExactly(Map.entry(INVOICE1_ID, List.of(
+                new HighlightResult(filter, false, List.of(
+                        relatedContext("alice", new Range(0, 5), PERSON.getName(), ALICE_ID)
+                ))
+        )));
+    }
+
+    @Test
+    void findAllExactMatchOverMultipleRelationsWithHighlights() {
+        var filter = FilterName.of("customer.friends.name");
+        var expression = Comparison.areEqual(
+                SymbolicReference.of(ENTITY_VAR, SymbolicReference.path("customer"), SymbolicReference.path("friends"),
+                        SymbolicReference.pathVar("x"), SymbolicReference.path("name")),
+                Scalar.of("alice"));
+        var highlights = List.of(new HighlightData(filter, expression));
+
+        var slice = queryEngine.findAll(APPLICATION, INVOICE, expression, null, DEFAULT_PAGE_DATA, highlights);
+
+        // The context points to the entity at the end of the path; bob, the customer of these invoices, is friends with alice
+        var aliceHighlight = List.of(new HighlightResult(filter, false, List.of(
+                relatedContext("alice", new Range(0, 5), PERSON.getName(), ALICE_ID))));
+        assertThat(slice.getHighlights()).containsOnly(
+                Map.entry(INVOICE2_ID, aliceHighlight),
+                Map.entry(INVOICE3_ID, aliceHighlight));
     }
 
     static Stream<EntityCreateData> validCreateData() {
@@ -1145,7 +1466,7 @@ class JOOQQueryEngineTest {
         assertEquals(List.of(), emptyTags.getValue());
 
         // The collection listing uses an untyped select; the array column must come back identically
-        var slice = queryEngine.findAll(TEXT_SET_APPLICATION, DOCUMENT, TRUE_EXPRESSION, null, DEFAULT_PAGE_DATA);
+        var slice = queryEngine.findAll(TEXT_SET_APPLICATION, DOCUMENT, TRUE_EXPRESSION, null, DEFAULT_PAGE_DATA, List.of());
         assertThat(slice.getEntities())
                 .extracting(entity -> assertInstanceOf(SimpleAttributeData.class,
                         entity.getAttributeByName(DOCUMENT_TAGS.getName()).orElseThrow()).getValue())
@@ -2230,7 +2551,7 @@ class JOOQQueryEngineTest {
                     );
                 }
                 var slice = queryEngine.findAll(APPLICATION, APPLICATION.getRelationTargetEntity(relation), expression,
-                        null, DEFAULT_PAGE_DATA);
+                        null, DEFAULT_PAGE_DATA, List.of());
                 assertTrue(slice.getEntities().isEmpty());
             } else {
                 // TODO: How do we validate this?
@@ -2602,7 +2923,7 @@ class JOOQQueryEngineTest {
         // Ascending by invoice number
         var slice = queryEngine.findAll(APPLICATION, INVOICE, Scalar.of(true), new SortData(List.of(
                 new SortData.FieldSort(Direction.ASC, SortableName.of("invoice_num"))
-        )), DEFAULT_PAGE_DATA);
+        )), DEFAULT_PAGE_DATA, List.of());
         assertEquals(INVOICE1_ID, slice.getEntities().get(0).getId());
         assertEquals(INVOICE2_ID, slice.getEntities().get(1).getId());
         assertEquals(INVOICE3_ID, slice.getEntities().get(2).getId());
@@ -2610,7 +2931,7 @@ class JOOQQueryEngineTest {
         // Descending by invoice number
         slice = queryEngine.findAll(APPLICATION, INVOICE, Scalar.of(true), new SortData(List.of(
                 new SortData.FieldSort(Direction.DESC, SortableName.of("invoice_num"))
-        )), DEFAULT_PAGE_DATA);
+        )), DEFAULT_PAGE_DATA, List.of());
         assertEquals(INVOICE3_ID, slice.getEntities().get(0).getId());
         assertEquals(INVOICE2_ID, slice.getEntities().get(1).getId());
         assertEquals(INVOICE1_ID, slice.getEntities().get(2).getId());
@@ -2618,7 +2939,7 @@ class JOOQQueryEngineTest {
         // Ascending by amount
         slice = queryEngine.findAll(APPLICATION, INVOICE, Scalar.of(true), new SortData(List.of(
                 new SortData.FieldSort(Direction.ASC, SortableName.of("amount"))
-        )), DEFAULT_PAGE_DATA);
+        )), DEFAULT_PAGE_DATA, List.of());
         assertEquals(INVOICE3_ID, slice.getEntities().get(0).getId());
         assertEquals(INVOICE2_ID, slice.getEntities().get(1).getId());
         assertEquals(INVOICE1_ID, slice.getEntities().get(2).getId());
@@ -2626,7 +2947,7 @@ class JOOQQueryEngineTest {
         // Descending by amount
         slice = queryEngine.findAll(APPLICATION, INVOICE, Scalar.of(true), new SortData(List.of(
                 new SortData.FieldSort(Direction.DESC, SortableName.of("amount"))
-        )), DEFAULT_PAGE_DATA);
+        )), DEFAULT_PAGE_DATA, List.of());
         assertEquals(INVOICE1_ID, slice.getEntities().get(0).getId());
         assertEquals(INVOICE2_ID, slice.getEntities().get(1).getId());
         assertEquals(INVOICE3_ID, slice.getEntities().get(2).getId());
@@ -2645,7 +2966,7 @@ class JOOQQueryEngineTest {
         // Ascending by filesize
         var slice = queryEngine.findAll(APPLICATION, INVOICE, Scalar.of(true), new SortData(List.of(
                 new SortData.FieldSort(Direction.ASC, SortableName.of("content_length"))
-        )), DEFAULT_PAGE_DATA);
+        )), DEFAULT_PAGE_DATA, List.of());
 
         assertEquals(INVOICE1_ID, slice.getEntities().get(0).getId());
         assertEquals(INVOICE3_ID, slice.getEntities().get(1).getId());
@@ -2654,7 +2975,7 @@ class JOOQQueryEngineTest {
         // Descending by filesize
         slice = queryEngine.findAll(APPLICATION, INVOICE, Scalar.of(true), new SortData(List.of(
                 new SortData.FieldSort(Direction.DESC, SortableName.of("content_length"))
-        )), DEFAULT_PAGE_DATA);
+        )), DEFAULT_PAGE_DATA, List.of());
 
         assertEquals(INVOICE2_ID, slice.getEntities().get(0).getId());
         assertEquals(INVOICE3_ID, slice.getEntities().get(1).getId());
@@ -2676,25 +2997,25 @@ class JOOQQueryEngineTest {
                 .getAttributeByName(PRODUCT_CODE.getName()).get()).getValue();
 
         // Validate limits work
-        var firstPage = queryEngine.findAll(APPLICATION, PRODUCT, Scalar.of(true), null, new OffsetData(40, 0));
+        var firstPage = queryEngine.findAll(APPLICATION, PRODUCT, Scalar.of(true), null, new OffsetData(40, 0), List.of());
         assertEquals(40, firstPage.getEntities().size());
         assertEquals("code_0000", getCode.apply(firstPage.getEntities().getFirst()));
         assertEquals("code_0039", getCode.apply(firstPage.getEntities().getLast()));
 
         // Validate offsets work
-        var fourthPage = queryEngine.findAll(APPLICATION, PRODUCT, Scalar.of(true), null, new OffsetData(20, 60));
+        var fourthPage = queryEngine.findAll(APPLICATION, PRODUCT, Scalar.of(true), null, new OffsetData(20, 60), List.of());
         assertEquals(20, fourthPage.getEntities().size());
         assertEquals("code_0060", getCode.apply(fourthPage.getEntities().getFirst()));
         assertEquals("code_0079", getCode.apply(fourthPage.getEntities().getLast()));
 
         // Validate page info near the end is correct
-        var lastPage = queryEngine.findAll(APPLICATION, PRODUCT, Scalar.of(true), null, new OffsetData(20, 9990));
+        var lastPage = queryEngine.findAll(APPLICATION, PRODUCT, Scalar.of(true), null, new OffsetData(20, 9990), List.of());
         assertEquals(10, lastPage.getEntities().size());
         assertEquals("code_9990", getCode.apply(lastPage.getEntities().getFirst()));
         assertEquals("code_9999", getCode.apply(lastPage.getEntities().getLast()));
 
         // Validate page info beyond end is empty
-        var emptyPage = queryEngine.findAll(APPLICATION, PRODUCT, Scalar.of(true), null, new OffsetData(20, 10_010));
+        var emptyPage = queryEngine.findAll(APPLICATION, PRODUCT, Scalar.of(true), null, new OffsetData(20, 10_010), List.of());
         assertEquals(0, emptyPage.getEntities().size());
     }
 
@@ -2707,9 +3028,9 @@ class JOOQQueryEngineTest {
 
         queryEngine.create(APPLICATION, createOrder, TRUE_EXPRESSION, createEventConsumer);
 
-        var orders = queryEngine.findAll(APPLICATION, ORDER, Comparison.areEqual(SymbolicReference.parse("entity.order"), Scalar.of("TEST")), null, new OffsetData(40, 0));
+        var orders = queryEngine.findAll(APPLICATION, ORDER, Comparison.areEqual(SymbolicReference.parse("entity.order"), Scalar.of("TEST")), null, new OffsetData(40, 0), List.of());
         assertEquals(1, orders.getEntities().size());
-        orders = queryEngine.findAll(APPLICATION, ORDER, Comparison.notEqual(SymbolicReference.parse("entity.order"), Scalar.of("TEST")), null, new OffsetData(40, 0));
+        orders = queryEngine.findAll(APPLICATION, ORDER, Comparison.notEqual(SymbolicReference.parse("entity.order"), Scalar.of("TEST")), null, new OffsetData(40, 0), List.of());
         assertEquals(0, orders.getEntities().size());
     }
 

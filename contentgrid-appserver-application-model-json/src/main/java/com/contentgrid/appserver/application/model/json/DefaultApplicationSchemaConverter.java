@@ -47,6 +47,7 @@ import com.contentgrid.appserver.application.model.searchfilters.FullTextSearchA
 import com.contentgrid.appserver.application.model.searchfilters.SearchFilter.ConfigurableSearchFilterTranslations;
 import com.contentgrid.appserver.application.model.searchfilters.SearchFilter.SearchFilterTranslations;
 import com.contentgrid.appserver.application.model.searchfilters.flags.HiddenSearchFilterFlag;
+import com.contentgrid.appserver.application.model.searchfilters.flags.HighlightSearchFilterFlag;
 import com.contentgrid.appserver.application.model.searchfilters.flags.SearchFilterFlag;
 import com.contentgrid.appserver.application.model.searchfilters.flags.SyntheticSearchFilterFlag;
 import com.contentgrid.appserver.application.model.values.ApplicationName;
@@ -477,6 +478,7 @@ public class DefaultApplicationSchemaConverter implements ApplicationSchemaConve
         for (String flag : flags) {
             result.add(switch (flag) {
                 case "hidden" -> HiddenSearchFilterFlag.INSTANCE;
+                case "highlight" -> HighlightSearchFilterFlag.INSTANCE;
                 default -> throw new UnknownFlagException("Unknown flag '%s'".formatted(flag));
             });
         }
@@ -804,6 +806,7 @@ public class DefaultApplicationSchemaConverter implements ApplicationSchemaConve
         return flags.stream()
                 .map(flag -> switch (flag) {
                     case HiddenSearchFilterFlag ignored -> "hidden";
+                    case HighlightSearchFilterFlag ignored -> "highlight";
                     default -> throw new IllegalArgumentException("Unknown flag: %s".formatted(flag));
                 })
                 .toList();

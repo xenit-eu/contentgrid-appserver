@@ -16,6 +16,7 @@ import com.contentgrid.appserver.domain.values.RelationIdentity;
 import com.contentgrid.appserver.domain.values.exception.LinkNotFoundException;
 import com.contentgrid.appserver.domain.values.version.ExactlyVersion;
 import com.contentgrid.appserver.exception.InvalidFilterParameterException;
+import com.contentgrid.appserver.exception.InvalidIncludesParameterException;
 import com.contentgrid.appserver.exception.InvalidPaginationParameterException;
 import com.contentgrid.appserver.exception.InvalidSortParameterException.InvalidSortParameterFormatException;
 import com.contentgrid.appserver.exception.InvalidSortParameterException.InvalidSortParameterNameException;
@@ -246,6 +247,16 @@ public class ProblemDetailsExceptionHandler {
     @ExceptionHandler
     ResponseEntity<Problem> queryParameter(InvalidPaginationParameterException exception) {
         return createResponse(problemFactory.createProblem(ProblemType.INVALID_QUERY_PARAMETER_PAGINATION, exception.getParameter(), exception.getDetail())
+                .withStatus(HttpStatus.BAD_REQUEST)
+                .withProperties(Map.of(
+                        "query_parameter", exception.getParameter(),
+                        "format_error", exception.getDetail()
+                )));
+    }
+
+    @ExceptionHandler
+    ResponseEntity<Problem> queryParameter(InvalidIncludesParameterException exception) {
+        return createResponse(problemFactory.createProblem(ProblemType.INVALID_QUERY_PARAMETER_INCLUDES, exception.getParameter(), exception.getDetail())
                 .withStatus(HttpStatus.BAD_REQUEST)
                 .withProperties(Map.of(
                         "query_parameter", exception.getParameter(),

@@ -41,6 +41,7 @@ import com.contentgrid.appserver.application.model.relations.flags.HiddenEndpoin
 import com.contentgrid.appserver.application.model.searchfilters.AttributeSearchFilter;
 import com.contentgrid.appserver.application.model.searchfilters.AttributeSearchFilter.Operation;
 import com.contentgrid.appserver.application.model.searchfilters.FullTextSearchAttributeSearchFilter;
+import com.contentgrid.appserver.application.model.searchfilters.flags.HighlightSearchFilterFlag;
 import com.contentgrid.appserver.application.model.searchfilters.flags.SyntheticSearchFilterFlag;
 import com.contentgrid.appserver.application.model.settings.ApplicationSettings;
 import com.contentgrid.appserver.application.model.settings.database.DatabaseSettings;
@@ -528,6 +529,65 @@ class ApplicationTest {
                         .operation(Operation.CONTAINS)
                         .name(FilterName.of("name"))
                         .attributePath(PropertyPath.toAttribute(AttributeName.of("name")))
+                        .build())
+                .build();
+
+        assertThrows(InvalidSearchFilterException.class, () -> {
+            Application.builder()
+                    .name(ApplicationName.of("test-app"))
+                    .entity(entity)
+                    .build();
+        });
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Type.class, mode = Mode.EXCLUDE, names = "TEXT")
+    void application_highlightFlagOnNonTextAttribute(Type type) {
+        var entity = Entity.builder()
+                .name(EntityName.of("test"))
+                .table(TableName.of("test"))
+                .pathSegment(PathSegmentName.of("test"))
+                .linkName(LinkName.of("test"))
+                .attribute(SimpleAttribute.builder()
+                        .name(AttributeName.of("test"))
+                        .column(ColumnName.of("test"))
+                        .type(type)
+                        .build()
+                )
+                .searchFilter(AttributeSearchFilter.builder()
+                        .operation(Operation.EXACT)
+                        .name(FilterName.of("test"))
+                        .attributePath(PropertyPath.toAttribute(AttributeName.of("test")))
+                        .flag(HighlightSearchFilterFlag.INSTANCE)
+                        .build())
+                .build();
+
+        assertThrows(InvalidSearchFilterException.class, () -> {
+            Application.builder()
+                    .name(ApplicationName.of("test-app"))
+                    .entity(entity)
+                    .build();
+        });
+    }
+
+    @Test
+    void application_highlightFlagOnNonHighlightableOperation() {
+        var entity = Entity.builder()
+                .name(EntityName.of("test"))
+                .table(TableName.of("test"))
+                .pathSegment(PathSegmentName.of("test"))
+                .linkName(LinkName.of("test"))
+                .attribute(MultivalueAttribute.builder()
+                        .name(AttributeName.of("tags"))
+                        .column(ColumnName.of("tags"))
+                        .itemType(Type.TEXT)
+                        .build()
+                )
+                .searchFilter(AttributeSearchFilter.builder()
+                        .operation(Operation.CONTAINS)
+                        .name(FilterName.of("tags"))
+                        .attributePath(PropertyPath.toAttribute(AttributeName.of("tags")))
+                        .flag(HighlightSearchFilterFlag.INSTANCE)
                         .build())
                 .build();
 

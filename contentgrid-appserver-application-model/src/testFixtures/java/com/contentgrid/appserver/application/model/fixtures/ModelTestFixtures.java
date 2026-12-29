@@ -38,6 +38,7 @@ import com.contentgrid.appserver.application.model.relations.flags.RequiredEndpo
 import com.contentgrid.appserver.application.model.searchfilters.AttributeSearchFilter;
 import com.contentgrid.appserver.application.model.searchfilters.AttributeSearchFilter.Operation;
 import com.contentgrid.appserver.application.model.searchfilters.flags.HiddenSearchFilterFlag;
+import com.contentgrid.appserver.application.model.searchfilters.flags.HighlightSearchFilterFlag;
 import com.contentgrid.appserver.application.model.sortable.SortableField;
 import com.contentgrid.appserver.application.model.values.ApplicationName;
 import com.contentgrid.appserver.application.model.values.AttributeName;
@@ -198,6 +199,7 @@ public class ModelTestFixtures {
                     .translationsBy(Locale.ENGLISH, t -> t.withName("Name starts with"))
                     .translationsBy(Locale.FRENCH, t -> t.withName("Nom commence par"))
                     .translationsBy(Locale.of("nl"), t -> t.withName("Naam begint met"))
+                    .flag(HighlightSearchFilterFlag.INSTANCE)
                     .build())
             .searchFilter(AttributeSearchFilter.builder()
                     .operation(Operation.CONTAINS)
@@ -210,12 +212,14 @@ public class ModelTestFixtures {
                     .name(FilterName.of("vat"))
                     .translationsBy(Locale.FRENCH, t -> t.withName("TVA"))
                     .translationsBy(Locale.of("nl"), t -> t.withName("BTW"))
+                    .flag(HighlightSearchFilterFlag.INSTANCE)
                     .build())
             .searchFilter(AttributeSearchFilter.builder()
                     .operation(Operation.PREFIX)
                     .name(FilterName.of("friends.name~prefix"))
                     .translationsBy(Locale.ENGLISH, t -> t.withName("Has a friend with name"))
                     .attributePath(PropertyPath.toAttributeUnchecked(RelationName.of("friends"), AttributeName.of("name")))
+                    .flag(HighlightSearchFilterFlag.INSTANCE)
                     .build())
             .searchFilter(AttributeSearchFilter.builder()
                     .operation(Operation.EXACT)

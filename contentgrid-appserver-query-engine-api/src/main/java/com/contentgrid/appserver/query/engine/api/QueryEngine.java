@@ -8,11 +8,14 @@ import com.contentgrid.appserver.domain.values.ItemCount;
 import com.contentgrid.appserver.domain.values.RelationRequest;
 import com.contentgrid.appserver.query.engine.api.data.EntityCreateData;
 import com.contentgrid.appserver.query.engine.api.data.EntityData;
+import com.contentgrid.appserver.query.engine.api.data.HighlightData;
 import com.contentgrid.appserver.query.engine.api.data.QueryPageData;
 import com.contentgrid.appserver.query.engine.api.data.SliceData;
 import com.contentgrid.appserver.query.engine.api.data.SortData;
 import com.contentgrid.appserver.query.engine.api.exception.QueryEngineException;
 import com.contentgrid.thunx.predicates.model.ThunkExpression;
+
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import lombok.NonNull;
@@ -45,7 +48,7 @@ public interface QueryEngine {
      * @throws QueryEngineException if an error occurs during the query operation
      */
     SliceData findAll(@NonNull Application application, @NonNull Entity entity, @NonNull ThunkExpression<Boolean> expression,
-            SortData sortData, @NonNull QueryPageData page) throws QueryEngineException;
+            SortData sortData, @NonNull QueryPageData page, @NonNull List<HighlightData> highlights) throws QueryEngineException;
 
     /**
      * Finds an entity that matches the requested identity

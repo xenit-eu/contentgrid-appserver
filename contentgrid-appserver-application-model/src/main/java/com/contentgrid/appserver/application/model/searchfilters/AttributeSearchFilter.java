@@ -59,22 +59,31 @@ public class AttributeSearchFilter extends BaseAttributeSearchFilter {
         return operation.supports(attribute);
     }
 
+    @Override
+    public boolean supportsHighlighting(Attribute attribute) {
+        // Highlighting is only supported for simple text attributes, on select operations.
+        return operation.isHighlightable() && attribute instanceof SimpleAttribute s && s.getType() == Type.TEXT;
+    }
+
     public enum Operation {
-        EXACT(Set.of(Type.TEXT, Type.UUID, Type.LONG, Type.DOUBLE, Type.BOOLEAN, Type.DATE, Type.DATETIME), Set.of()),
-        CONTAINS(Set.of(), Set.of(Type.TEXT)),
-        PREFIX(Set.of(Type.TEXT), Set.of()),
-        GREATER_THAN(Set.of(Type.LONG, Type.DOUBLE, Type.DATE, Type.DATETIME), Set.of()),
-        GREATER_THAN_OR_EQUAL(Set.of(Type.LONG, Type.DOUBLE, Type.DATE, Type.DATETIME), Set.of()),
-        LESS_THAN(Set.of(Type.LONG, Type.DOUBLE, Type.DATE, Type.DATETIME), Set.of()),
-        LESS_THAN_OR_EQUAL(Set.of(Type.LONG, Type.DOUBLE, Type.DATE, Type.DATETIME), Set.of()),
+        EXACT(Set.of(Type.TEXT, Type.UUID, Type.LONG, Type.DOUBLE, Type.BOOLEAN, Type.DATE, Type.DATETIME), Set.of(), true),
+        CONTAINS(Set.of(), Set.of(Type.TEXT), false),
+        PREFIX(Set.of(Type.TEXT), Set.of(), true),
+        GREATER_THAN(Set.of(Type.LONG, Type.DOUBLE, Type.DATE, Type.DATETIME), Set.of(), false),
+        GREATER_THAN_OR_EQUAL(Set.of(Type.LONG, Type.DOUBLE, Type.DATE, Type.DATETIME), Set.of(), false),
+        LESS_THAN(Set.of(Type.LONG, Type.DOUBLE, Type.DATE, Type.DATETIME), Set.of(), false),
+        LESS_THAN_OR_EQUAL(Set.of(Type.LONG, Type.DOUBLE, Type.DATE, Type.DATETIME), Set.of(), false),
         ;
 
         private final Set<Type> supportedTypes;
         private final Set<Type> supportedItemTypes;
+        @Getter
+        private final boolean highlightable;
 
-        Operation(Set<Type> supportedTypes, Set<Type> supportedItemTypes) {
+        Operation(Set<Type> supportedTypes, Set<Type> supportedItemTypes, boolean highlightable) {
             this.supportedTypes = supportedTypes;
             this.supportedItemTypes = supportedItemTypes;
+            this.highlightable = highlightable;
         }
 
         public boolean supports(Attribute attribute) {

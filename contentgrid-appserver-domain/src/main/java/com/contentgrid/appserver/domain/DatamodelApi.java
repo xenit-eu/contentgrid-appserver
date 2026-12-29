@@ -9,6 +9,7 @@ import com.contentgrid.appserver.domain.data.EntityInstance;
 import com.contentgrid.appserver.domain.data.InvalidPropertyDataException;
 import com.contentgrid.appserver.domain.data.RelationTarget;
 import com.contentgrid.appserver.domain.data.RequestInputData;
+import com.contentgrid.appserver.domain.include.Includes;
 import com.contentgrid.appserver.domain.paging.ResultSlice;
 import com.contentgrid.appserver.domain.paging.cursor.CursorCodec.CursorDecodeException;
 import com.contentgrid.appserver.domain.paging.cursor.EncodedCursorPagination;
@@ -43,6 +44,7 @@ public interface DatamodelApi {
      */
     ResultSlice findAll(@NonNull Application application, @NonNull Entity entity, @NonNull Map<String, List<String>> params,
             @NonNull EncodedCursorPagination pagination,
+            @NonNull Includes includes,
             @NonNull AuthorizationContext authorizationContext)
             throws InvalidThunkExpressionException, CursorDecodeException;
 

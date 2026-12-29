@@ -14,7 +14,9 @@ import com.contentgrid.appserver.application.model.links.UriTemplateDefinition;
 import com.contentgrid.appserver.application.model.links.UriTemplateDefinition.AutomationUriTemplateDefinition;
 import com.contentgrid.appserver.application.model.links.UriTemplateDefinition.EntityLinkSubstitutionVariables;
 import com.contentgrid.appserver.application.model.propertypath.AttributePath;
+import com.contentgrid.appserver.application.model.propertypath.CompositeRelationPath;
 import com.contentgrid.appserver.application.model.propertypath.InvalidPropertyPathException;
+import com.contentgrid.appserver.application.model.propertypath.PropertyPath;
 import com.contentgrid.appserver.application.model.propertypath.SimpleAttributePath;
 import com.contentgrid.appserver.application.model.propertypath.SimpleRelationPath;
 import com.contentgrid.appserver.application.model.values.EntityName;
@@ -51,6 +53,8 @@ import com.contentgrid.appserver.domain.data.validation.RelationRequiredValidati
 import com.contentgrid.appserver.domain.data.validation.RequiredAttributeConstraintValidator;
 import com.contentgrid.appserver.domain.data.validation.TextSetValidator;
 import com.contentgrid.appserver.domain.data.validation.ValidationExceptionCollector;
+import com.contentgrid.appserver.domain.include.Include;
+import com.contentgrid.appserver.domain.include.Includes;
 import com.contentgrid.appserver.domain.paging.PageBasedPagination;
 import com.contentgrid.appserver.domain.paging.ResultSlice;
 import com.contentgrid.appserver.domain.paging.cursor.CursorCodec;
@@ -77,6 +81,7 @@ import com.contentgrid.appserver.query.engine.api.data.AttributeData;
 import com.contentgrid.appserver.query.engine.api.data.CompositeAttributeData;
 import com.contentgrid.appserver.query.engine.api.data.EntityCreateData;
 import com.contentgrid.appserver.query.engine.api.data.EntityData;
+import com.contentgrid.appserver.query.engine.api.data.HighlightData;
 import com.contentgrid.appserver.query.engine.api.data.OffsetData;
 import com.contentgrid.appserver.query.engine.api.data.SimpleAttributeData;
 import com.contentgrid.appserver.query.engine.api.data.SortData;
@@ -86,7 +91,6 @@ import com.contentgrid.appserver.query.engine.api.exception.InvalidThunkExpressi
 import com.contentgrid.appserver.query.engine.api.exception.QueryEngineException;
 import com.contentgrid.hateoas.pagination.api.PaginationControls;
 import com.contentgrid.thunx.predicates.model.LogicalOperation;
-import com.contentgrid.thunx.predicates.model.ThunkExpression;
 import java.net.URI;
 import java.time.Clock;
 import java.time.Instant;
@@ -99,7 +103,10 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
+
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -185,12 +192,26 @@ public class DatamodelApiImpl implements DatamodelApi, EntityLinkApi {
     @Override
     public ResultSlice findAll(@NonNull Application application, @NonNull Entity entity,
             @NonNull Map<String, List<String>> params, @NonNull EncodedCursorPagination pagination,
+            @NonNull Includes includes,
             @NonNull AuthorizationContext authorizationContext
     )
             throws InvalidThunkExpressionException {
 
         var sort = pagination.getSort();
-        ThunkExpression<Boolean> filter = ThunkExpressionGenerator.from(application, entity, params);
+        var resolved = ThunkExpressionGenerator.resolve(application, entity, params);
+        var filter = ThunkExpressionGenerator.conjunction(resolved);
+        // Highlights over a relation can leak values of related entities the user has no access to.
+        // The model opts in to that per filter with HighlightSearchFilterFlag.
+        var highlighted = includes.contains(Include.HIGHLIGHT)
+                ? resolved.stream().filter(ResolvedSearchParameter::highlightable).toList()
+                : List.<ResolvedSearchParameter>of();
+        var highlights = highlighted.stream()
+                .map(p -> new HighlightData(p.name(), p.expression()))
+                .toList();
+        // Map filter names back to the search parameter used
+        var highlightProperties = highlighted.stream()
+                .collect(Collectors.toMap(ResolvedSearchParameter::name, p -> toHighlightProperty(p.attributePath())));
+
         var fullFilter = LogicalOperation.conjunction(
                 filter,
                 authorizationContext.predicate()
@@ -201,7 +222,7 @@ public class DatamodelApiImpl implements DatamodelApi, EntityLinkApi {
 
         // Request one extra row, so we can see if it's present → there is a next page
         var page = new OffsetData(offsetData.getLimit() + 1, offsetData.getOffset());
-        var result = queryEngine.findAll(application, entity, fullFilter, sort, page);
+        var result = queryEngine.findAll(application, entity, fullFilter, sort, page, highlights);
         var hasNext = result.getEntities().size() > offsetData.getLimit();
 
         PaginationControls controls = EncodedCursorSupport.makeControls(cursorCodec, pagination, entity.getName(),
@@ -213,14 +234,44 @@ public class DatamodelApiImpl implements DatamodelApi, EntityLinkApi {
 
         var outputMapper = createOutputDataMapper(application, entity.getName());
 
-        var entities = result.getEntities()
-                .subList(0, Math.min(offsetData.getLimit(), result.getEntities().size()))
-                .stream()
+        var pageEntities = result.getEntities()
+                .subList(0, Math.min(offsetData.getLimit(), result.getEntities().size()));
+        var entities = pageEntities.stream()
                 .map(outputMapper::mapAttributes)
                 .toList();
 
-        return new ResultSlice(entities, controls, count);
+        var highlightResults = pageEntities.stream()
+                .map(EntityData::getId)
+                .filter(result.getHighlights()::containsKey)
+                .collect(Collectors.toMap(
+                        Function.identity(),
+                        id -> result.getHighlights()
+                                .get(id)
+                                .stream()
+                                .map(r -> new EntityHighlight(
+                                        r.searchParam(),
+                                        highlightProperties.get(r.searchParam()),
+                                        r.truncated(),
+                                        r.contexts())
+                                )
+                                .toList()
+                ));
 
+        return new ResultSlice(entities, controls, highlightResults, count);
+
+    }
+
+    private HighlightProperty toHighlightProperty(PropertyPath.ResolvesToAttribute path) {
+        return switch (path) {
+            case AttributePath attributePath -> toAttributeProperty(attributePath);
+            case CompositeRelationPath.CompositeRelationPathToAttribute relationPath ->
+                new HighlightProperty.RelationProperty(relationPath.getFirst(), toHighlightProperty(relationPath.getRest()));
+        };
+    }
+
+    private HighlightProperty.AttributeProperty toAttributeProperty(AttributePath path) {
+        var rest = path.getRest();
+        return new HighlightProperty.AttributeProperty(path.getFirst(), rest == null ? null : toAttributeProperty(rest));
     }
 
     private OffsetData convertPaginationToOffset(@NonNull EncodedCursorPagination encodedPagination, EntityName entityName, Map<String, List<String>> params) {

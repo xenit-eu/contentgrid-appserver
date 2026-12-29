@@ -706,11 +706,12 @@
         },
         "flags": {
           "type": "array",
-          "description": "A list of flags for the search filter",
+          "description": "A list of flags for the search filter. 'hidden' hides the filter from clients. 'highlight' enables highlighting of matches; only supported on text attributes with the exact, prefix or full-text filter type. When the attribute path crosses a relation, highlights show values of related entities, even when the user is not allowed to read those entities.",
           "items": {
             "type": "string",
             "enum": [
-              "hidden"
+              "hidden",
+              "highlight"
             ]
           }
         }

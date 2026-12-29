@@ -15,12 +15,15 @@ import com.contentgrid.appserver.query.engine.api.UnlinkEventConsumer;
 import com.contentgrid.appserver.query.engine.api.UpdateResult;
 import com.contentgrid.appserver.query.engine.api.data.EntityCreateData;
 import com.contentgrid.appserver.query.engine.api.data.EntityData;
+import com.contentgrid.appserver.query.engine.api.data.HighlightData;
 import com.contentgrid.appserver.query.engine.api.data.QueryPageData;
 import com.contentgrid.appserver.query.engine.api.data.SliceData;
 import com.contentgrid.appserver.query.engine.api.data.SortData;
 import com.contentgrid.appserver.query.engine.api.exception.ConcurrencyFailureException;
 import com.contentgrid.appserver.query.engine.api.exception.QueryEngineException;
 import com.contentgrid.thunx.predicates.model.ThunkExpression;
+
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
@@ -67,10 +70,11 @@ public class TransactionalQueryEngine implements QueryEngine {
 
     @Override
     public SliceData findAll(@NonNull Application application, @NonNull Entity entity,
-            @NonNull ThunkExpression<Boolean> expression, SortData sortData, @NonNull QueryPageData page)
+                             @NonNull ThunkExpression<Boolean> expression, SortData sortData, @NonNull QueryPageData page,
+                             @NonNull List<HighlightData> highlights)
             throws QueryEngineException {
         return runInReadOnlyTransaction(() ->
-                delegate.findAll(application, entity, expression, sortData, page)
+                delegate.findAll(application, entity, expression, sortData, page, highlights)
         );
     }
 

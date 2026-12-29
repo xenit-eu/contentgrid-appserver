@@ -82,6 +82,7 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
         VersionConstraintArgumentResolver.class,
         LinkProviderArgumentResolver.class,
         UserLocalesArgumentResolver.class,
+        IncludesArgumentResolver.class,
         ContentGridAutomationsConfiguration.class,
 })
 public class ContentGridRestConfiguration {

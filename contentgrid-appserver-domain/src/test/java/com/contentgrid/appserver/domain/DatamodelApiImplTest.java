@@ -27,6 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 
@@ -52,6 +53,9 @@ import com.contentgrid.appserver.application.model.links.UriTemplateDefinition.E
 import com.contentgrid.appserver.application.model.links.UriTemplateDefinition.SimpleUriTemplateDefinition;
 import com.contentgrid.appserver.application.model.propertypath.CompositeAttributePath;
 import com.contentgrid.appserver.application.model.propertypath.PropertyPath;
+import com.contentgrid.appserver.application.model.searchfilters.AttributeSearchFilter;
+import com.contentgrid.appserver.application.model.searchfilters.AttributeSearchFilter.Operation;
+import com.contentgrid.appserver.application.model.searchfilters.flags.HighlightSearchFilterFlag;
 import com.contentgrid.appserver.application.model.propertypath.SimpleAttributePath;
 import com.contentgrid.appserver.application.model.propertypath.SimpleRelationPath;
 import com.contentgrid.appserver.application.model.relations.ManyToOneRelation;
@@ -62,6 +66,7 @@ import com.contentgrid.appserver.application.model.values.ColumnName;
 import com.contentgrid.appserver.application.model.values.EntityName;
 import com.contentgrid.appserver.application.model.values.LinkName;
 import com.contentgrid.appserver.application.model.values.PathSegmentName;
+import com.contentgrid.appserver.application.model.values.FilterName;
 import com.contentgrid.appserver.application.model.values.RelationName;
 import com.contentgrid.appserver.application.model.values.SortableName;
 import com.contentgrid.appserver.application.model.values.TableName;
@@ -91,6 +96,8 @@ import com.contentgrid.appserver.domain.data.validation.AllowedValuesConstraintV
 import com.contentgrid.appserver.domain.data.validation.ContentMissingInvalidDataException;
 import com.contentgrid.appserver.domain.data.validation.DuplicateElementInvalidDataException;
 import com.contentgrid.appserver.domain.data.validation.RequiredConstraintViolationInvalidDataException;
+import com.contentgrid.appserver.domain.include.Include;
+import com.contentgrid.appserver.domain.include.Includes;
 import com.contentgrid.appserver.domain.paging.PageBasedPagination;
 import com.contentgrid.appserver.domain.paging.cursor.CursorCodec;
 import com.contentgrid.appserver.domain.paging.cursor.CursorCodec.CursorContext;
@@ -115,6 +122,10 @@ import com.contentgrid.appserver.query.engine.api.data.EntityData;
 import com.contentgrid.appserver.query.engine.api.data.OffsetData;
 import com.contentgrid.appserver.query.engine.api.data.QueryPageData;
 import com.contentgrid.appserver.query.engine.api.data.SimpleAttributeData;
+import com.contentgrid.appserver.query.engine.api.data.HighlightData;
+import com.contentgrid.appserver.query.engine.api.data.HighlightResult;
+import com.contentgrid.appserver.query.engine.api.data.MatchContext;
+import com.contentgrid.appserver.query.engine.api.data.Range;
 import com.contentgrid.appserver.query.engine.api.data.SliceData;
 import com.contentgrid.appserver.query.engine.api.data.SortData;
 import com.contentgrid.appserver.query.engine.api.data.SortData.Direction;
@@ -161,6 +172,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.Answers;
 import org.mockito.ArgumentCaptor;
+import org.mockito.Captor;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.Spy;
@@ -1720,14 +1732,14 @@ class DatamodelApiImplTest {
         @Test
         void findAllWithPaging() {
             ArgumentCaptor<QueryPageData> paginationArg = ArgumentCaptor.forClass(QueryPageData.class);
-            Mockito.when(queryEngine.findAll(any(), any(), any(), any(), paginationArg.capture()))
+            Mockito.when(queryEngine.findAll(any(), any(), any(), any(), paginationArg.capture(), anyList()))
                     .thenAnswer(invocation -> fakeFindAll(paginationArg.getValue()));
 
             mockCount();
 
             // cursor `null` -> first page
             var firstPage = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS,
-                    new EncodedCursorPagination(null, 20, SortData.unsorted()), AuthorizationContext.allowAll());
+                    new EncodedCursorPagination(null, 20, SortData.unsorted()), Includes.none(), AuthorizationContext.allowAll());
             assertEquals(100.0, getAmount(firstPage.getContent().getFirst()));
             assertEquals(2000.0, getAmount(firstPage.getContent().getLast()));
 
@@ -1738,7 +1750,7 @@ class DatamodelApiImplTest {
             EncodedCursorPagination nextPageRequest = (EncodedCursorPagination) firstPage.getControls().next()
                     .orElseThrow();
 
-            var secondPage = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS, nextPageRequest,
+            var secondPage = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS, nextPageRequest, Includes.none(),
                     AuthorizationContext.allowAll());
             assertEquals(2100.0, getAmount(secondPage.getContent().getFirst()));
             assertEquals(4000.0, getAmount(secondPage.getContent().getLast()));
@@ -1748,7 +1760,7 @@ class DatamodelApiImplTest {
 
             nextPageRequest = (EncodedCursorPagination) secondPage.next().orElseThrow();
 
-            var thirdPage = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS, nextPageRequest,
+            var thirdPage = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS, nextPageRequest, Includes.none(),
                     AuthorizationContext.allowAll());
             assertEquals(4100.0, getAmount(thirdPage.getContent().getFirst()));
             assertEquals(6000.0, getAmount(thirdPage.getContent().getLast()));
@@ -1757,14 +1769,14 @@ class DatamodelApiImplTest {
         @Test
         void findAllWithPagingAndLimits() {
             ArgumentCaptor<QueryPageData> paginationArg = ArgumentCaptor.forClass(QueryPageData.class);
-            Mockito.when(queryEngine.findAll(any(), any(), any(), any(), paginationArg.capture()))
+            Mockito.when(queryEngine.findAll(any(), any(), any(), any(), paginationArg.capture(), anyList()))
                     .thenAnswer(invocation -> fakeFindAll(paginationArg.getValue()));
 
             mockCount();
 
             // cursor `null` -> first page
             var firstPage = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS,
-                    new EncodedCursorPagination(null, 50, SortData.unsorted()), AuthorizationContext.allowAll());
+                    new EncodedCursorPagination(null, 50, SortData.unsorted()), Includes.none(), AuthorizationContext.allowAll());
             assertEquals(100.0, getAmount(firstPage.getContent().getFirst()));
             assertEquals(5000.0, getAmount(firstPage.getContent().getLast()));
 
@@ -1775,7 +1787,7 @@ class DatamodelApiImplTest {
             EncodedCursorPagination nextPageRequest = (EncodedCursorPagination) firstPage.getControls().next()
                     .orElseThrow();
 
-            var secondPage = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS, nextPageRequest,
+            var secondPage = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS, nextPageRequest, Includes.none(),
                     AuthorizationContext.allowAll());
             assertEquals(5_100.0, getAmount(secondPage.getContent().getFirst()));
             assertEquals(10_000.0, getAmount(secondPage.getContent().getLast()));
@@ -1785,7 +1797,7 @@ class DatamodelApiImplTest {
 
             nextPageRequest = (EncodedCursorPagination) secondPage.next().orElseThrow();
 
-            var thirdPage = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS, nextPageRequest,
+            var thirdPage = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS, nextPageRequest, Includes.none(),
                     AuthorizationContext.allowAll());
             assertEquals(10_100.0, getAmount(thirdPage.getContent().getFirst()));
             assertEquals(15_000.0, getAmount(thirdPage.getContent().getLast()));
@@ -1798,7 +1810,7 @@ class DatamodelApiImplTest {
                     SearchComparison.areEqual(SymbolicReference.parse("entity.confidentiality"), Scalar.of("public")),
                     Scalar.of(true)
             );
-            Mockito.when(queryEngine.findAll(any(), any(), eq(filter), any(), paginationArg.capture()))
+            Mockito.when(queryEngine.findAll(any(), any(), eq(filter), any(), paginationArg.capture(), anyList()))
                     .thenAnswer(invocation -> fakeFindAll(paginationArg.getValue(),
                             data -> getConfidentiality(data).equals("public")
                     ));
@@ -1807,7 +1819,7 @@ class DatamodelApiImplTest {
 
             // cursor `null` -> first page
             var firstPage = datamodelApi.findAll(APPLICATION, INVOICE, Map.of("confidentiality", List.of("public")),
-                    new EncodedCursorPagination(null, 20, SortData.unsorted()), AuthorizationContext.allowAll());
+                    new EncodedCursorPagination(null, 20, SortData.unsorted()), Includes.none(), AuthorizationContext.allowAll());
             assertEquals(100.0, getAmount(firstPage.getContent().getFirst()));
             assertEquals(3900.0, getAmount(firstPage.getContent().getLast()));
 
@@ -1816,14 +1828,14 @@ class DatamodelApiImplTest {
                     .orElseThrow();
 
             var secondPage = datamodelApi.findAll(APPLICATION, INVOICE, Map.of("confidentiality", List.of("public")),
-                    nextPageRequest, AuthorizationContext.allowAll());
+                    nextPageRequest, Includes.none(), AuthorizationContext.allowAll());
             assertEquals(4100.0, getAmount(secondPage.getContent().getFirst()));
             assertEquals(7900.0, getAmount(secondPage.getContent().getLast()));
 
             nextPageRequest = (EncodedCursorPagination) secondPage.getControls().next().orElseThrow();
 
             var thirdPage = datamodelApi.findAll(APPLICATION, INVOICE, Map.of("confidentiality", List.of("public")),
-                    nextPageRequest, AuthorizationContext.allowAll());
+                    nextPageRequest, Includes.none(), AuthorizationContext.allowAll());
             assertEquals(8100.0, getAmount(thirdPage.getContent().getFirst()));
             assertEquals(11900.0, getAmount(thirdPage.getContent().getLast()));
         }
@@ -1832,14 +1844,14 @@ class DatamodelApiImplTest {
         void findAllWithPagingAndSorting() {
             ArgumentCaptor<QueryPageData> paginationArg = ArgumentCaptor.forClass(QueryPageData.class);
             SortData sort = new SortData(List.of(new FieldSort(Direction.DESC, SortableName.of("amount"))));
-            Mockito.when(queryEngine.findAll(any(), any(), any(), eq(sort), paginationArg.capture()))
+            Mockito.when(queryEngine.findAll(any(), any(), any(), eq(sort), paginationArg.capture(), anyList()))
                     .thenAnswer(invocation -> fakeFindAll(paginationArg.getValue(), Direction.DESC));
 
             mockCount();
 
             // cursor `null` -> first page
             var firstPage = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS,
-                    new EncodedCursorPagination(null, 20, sort), AuthorizationContext.allowAll());
+                    new EncodedCursorPagination(null, 20, sort), Includes.none(), AuthorizationContext.allowAll());
             assertEquals(100_000_000.0, getAmount(firstPage.getContent().getFirst()));
             assertEquals(99_998_100.0, getAmount(firstPage.getContent().getLast()));
 
@@ -1847,14 +1859,14 @@ class DatamodelApiImplTest {
             EncodedCursorPagination nextPageRequest = (EncodedCursorPagination) firstPage.getControls().next()
                     .orElseThrow();
 
-            var secondPage = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS, nextPageRequest,
+            var secondPage = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS, nextPageRequest, Includes.none(),
                     AuthorizationContext.allowAll());
             assertEquals(99_998_000.0, getAmount(secondPage.getContent().getFirst()));
             assertEquals(99_996_100.0, getAmount(secondPage.getContent().getLast()));
 
             nextPageRequest = (EncodedCursorPagination) secondPage.getControls().next().orElseThrow();
 
-            var thirdPage = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS, nextPageRequest,
+            var thirdPage = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS, nextPageRequest, Includes.none(),
                     AuthorizationContext.allowAll());
             assertEquals(99_996_000.0, getAmount(thirdPage.getContent().getFirst()));
             assertEquals(99_994_100.0, getAmount(thirdPage.getContent().getLast()));
@@ -1863,36 +1875,36 @@ class DatamodelApiImplTest {
         @Test
         void findAllWithPagingNavigation() {
             ArgumentCaptor<QueryPageData> paginationArg = ArgumentCaptor.forClass(QueryPageData.class);
-            Mockito.when(queryEngine.findAll(any(), any(), any(), any(), paginationArg.capture()))
+            Mockito.when(queryEngine.findAll(any(), any(), any(), any(), paginationArg.capture(), anyList()))
                     .thenAnswer(invocation -> fakeFindAll(paginationArg.getValue()));
 
             mockCount();
 
             // cursor `null` -> first page
             var startPage = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS,
-                    new EncodedCursorPagination(null, 20, SortData.unsorted()), AuthorizationContext.allowAll());
+                    new EncodedCursorPagination(null, 20, SortData.unsorted()), Includes.none(), AuthorizationContext.allowAll());
 
             // Navigate to third page (next page is tested in other tests)
             var secondPage = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS,
-                    (EncodedCursorPagination) startPage.next().orElseThrow(), AuthorizationContext.allowAll());
+                    (EncodedCursorPagination) startPage.next().orElseThrow(), Includes.none(), AuthorizationContext.allowAll());
             var thirdPage = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS,
-                    (EncodedCursorPagination) secondPage.next().orElseThrow(), AuthorizationContext.allowAll());
+                    (EncodedCursorPagination) secondPage.next().orElseThrow(), Includes.none(), AuthorizationContext.allowAll());
 
             // Verify that navigating to current page remains the same
             var currentPage = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS,
-                    (EncodedCursorPagination) thirdPage.current(), AuthorizationContext.allowAll());
+                    (EncodedCursorPagination) thirdPage.current(), Includes.none(), AuthorizationContext.allowAll());
             assertEquals(getAmount(thirdPage.getContent().getFirst()), getAmount(currentPage.getContent().getFirst()));
             assertEquals(getAmount(thirdPage.getContent().getLast()), getAmount(currentPage.getContent().getLast()));
 
             // Verify that previous page is the same as second page
             var prevPage = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS,
-                    (EncodedCursorPagination) thirdPage.previous().orElseThrow(), AuthorizationContext.allowAll());
+                    (EncodedCursorPagination) thirdPage.previous().orElseThrow(), Includes.none(), AuthorizationContext.allowAll());
             assertEquals(getAmount(secondPage.getContent().getFirst()), getAmount(prevPage.getContent().getFirst()));
             assertEquals(getAmount(secondPage.getContent().getLast()), getAmount(prevPage.getContent().getLast()));
 
             // Verify that first page is the same as starting page
             var firstPage = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS,
-                    (EncodedCursorPagination) thirdPage.first(), AuthorizationContext.allowAll());
+                    (EncodedCursorPagination) thirdPage.first(), Includes.none(), AuthorizationContext.allowAll());
             assertEquals(getAmount(startPage.getContent().getFirst()), getAmount(firstPage.getContent().getFirst()));
             assertEquals(getAmount(startPage.getContent().getLast()), getAmount(firstPage.getContent().getLast()));
         }
@@ -1954,7 +1966,7 @@ class DatamodelApiImplTest {
 
             // mock queryEngine
             ArgumentCaptor<QueryPageData> pageArg = ArgumentCaptor.forClass(QueryPageData.class);
-            Mockito.when(queryEngine.findAll(any(), any(), any(), any(), pageArg.capture()))
+            Mockito.when(queryEngine.findAll(any(), any(), any(), any(), pageArg.capture(), anyList()))
                     .thenAnswer(invocation -> fakeFindAll(pageArg.getValue(), exact));
 
             if (stubNeeded) {
@@ -1965,7 +1977,7 @@ class DatamodelApiImplTest {
             }
 
             var result = datamodelApi.findAll(APPLICATION, INVOICE, PARAMS,
-                    new EncodedCursorPagination(fakeCursor(page), size, SortData.unsorted()),
+                    new EncodedCursorPagination(fakeCursor(page), size, SortData.unsorted()), Includes.none(),
                     AuthorizationContext.allowAll());
             assertEquals(expected, result.getTotalItemCount());
 
@@ -2050,6 +2062,164 @@ class DatamodelApiImplTest {
             var hex = Integer.toHexString(i);
             var val = "00000000-0000-0000-0000-0000" + "0".repeat(8 - hex.length()) + hex;
             return EntityId.of(UUID.fromString(val));
+        }
+    }
+
+    @Nested
+    class FindAllHighlights {
+
+        private static final Includes HIGHLIGHT = new Includes(Set.of(Include.HIGHLIGHT));
+
+        private static final FilterName NAME_PREFIX = FilterName.of("name~prefix");
+        private static final FilterName VAT = FilterName.of("vat");
+        private static final FilterName FRIENDS_NAME_PREFIX = FilterName.of("friends.name~prefix");
+
+        // Mix of highlight-flagged filters, a text filter without the flag (friends.vat)
+        // and filters that can not highlight (numeric exact, array contains)
+        private static final Map<String, List<String>> SEARCH_PARAMS = Map.of(
+                NAME_PREFIX.getValue(), List.of("al"),
+                VAT.getValue(), List.of("BE0123"),
+                FRIENDS_NAME_PREFIX.getValue(), List.of("bo"),
+                "friends.vat", List.of("BE0456"),
+                "invoices.amount", List.of("10"),
+                "tags", List.of("urgent")
+        );
+
+        private static final List<MatchContext> CONTEXTS = List.of(
+                new MatchContext("alice", 0, null, List.of(new Range(0, 2)), null)
+        );
+
+        @Captor
+        private ArgumentCaptor<List<HighlightData>> highlightsArg;
+
+        private static EntityData person(EntityId id) {
+            return EntityData.builder()
+                    .name(PERSON.getName())
+                    .id(id)
+                    .attribute(SimpleAttributeData.<String>builder()
+                            .name(PERSON_NAME.getName())
+                            .value("alice")
+                            .build())
+                    // Needed to render the person's vat link
+                    .attribute(SimpleAttributeData.<String>builder()
+                            .name(PERSON_VAT.getName())
+                            .value("BE0123")
+                            .build())
+                    .build();
+        }
+
+        private void mockFindAll(SliceData result) {
+            Mockito.when(queryEngine.findAll(any(), any(), any(), any(), any(), highlightsArg.capture()))
+                    .thenReturn(result);
+        }
+
+        @Test
+        void requestsHighlightsForHighlightableParameters() {
+            mockFindAll(SliceData.builder().build());
+
+            datamodelApi.findAll(APPLICATION, PERSON, SEARCH_PARAMS,
+                    new EncodedCursorPagination(null, 20, SortData.unsorted()), HIGHLIGHT, AuthorizationContext.allowAll());
+
+            assertThat(highlightsArg.getValue())
+                    .extracting(HighlightData::filter)
+                    .containsExactlyInAnyOrder(NAME_PREFIX, VAT, FRIENDS_NAME_PREFIX);
+        }
+
+        @Test
+        void requestsNoHighlightsWithoutInclude() {
+            mockFindAll(SliceData.builder().build());
+
+            datamodelApi.findAll(APPLICATION, PERSON, SEARCH_PARAMS,
+                    new EncodedCursorPagination(null, 20, SortData.unsorted()), Includes.none(),
+                    AuthorizationContext.allowAll());
+
+            assertThat(highlightsArg.getValue()).isEmpty();
+        }
+
+        @Test
+        void mapsHighlightsToSearchedProperty() {
+            var id = EntityId.of(UUID.randomUUID());
+            mockFindAll(SliceData.builder()
+                    .entity(person(id))
+                    .highlight(id, List.of(
+                            new HighlightResult(NAME_PREFIX, false, CONTEXTS),
+                            new HighlightResult(FRIENDS_NAME_PREFIX, true, CONTEXTS)
+                    ))
+                    .build());
+
+            var result = datamodelApi.findAll(APPLICATION, PERSON, SEARCH_PARAMS,
+                    new EncodedCursorPagination(null, 20, SortData.unsorted()), HIGHLIGHT, AuthorizationContext.allowAll());
+
+            assertThat(result.getHighlights()).containsOnlyKeys(id);
+            assertThat(result.getHighlights().get(id)).containsExactly(
+                    new EntityHighlight(NAME_PREFIX,
+                            new HighlightProperty.AttributeProperty(PERSON_NAME.getName()),
+                            false, CONTEXTS),
+                    new EntityHighlight(FRIENDS_NAME_PREFIX,
+                            new HighlightProperty.RelationProperty(RelationName.of("friends"),
+                                    new HighlightProperty.AttributeProperty(PERSON_NAME.getName())),
+                            true, CONTEXTS)
+            );
+        }
+
+        @Test
+        void mapsHighlightOnCompositeAttributeToFullPath() {
+            var modifierPrefix = FilterName.of("audit_metadata.last_modified_by.name~prefix");
+            var document = Entity.builder()
+                    .name(EntityName.of("document"))
+                    .table(TableName.of("document"))
+                    .pathSegment(PathSegmentName.of("documents"))
+                    .linkName(LinkName.of("documents"))
+                    .attribute(INVOICE_AUDIT_METADATA)
+                    .searchFilter(AttributeSearchFilter.builder()
+                            .operation(Operation.PREFIX)
+                            .name(modifierPrefix)
+                            .attributePath(PropertyPath.toAttribute(INVOICE_AUDIT_METADATA.getName(),
+                                    AttributeName.of("last_modified_by"), AttributeName.of("name")))
+                            .flag(HighlightSearchFilterFlag.INSTANCE)
+                            .build())
+                    .build();
+            var application = Application.builder()
+                    .name(ApplicationName.of("composite-highlight-application"))
+                    .entity(document)
+                    .build();
+            var id = EntityId.of(UUID.randomUUID());
+            mockFindAll(SliceData.builder()
+                    .entity(EntityData.builder().name(document.getName()).id(id).build())
+                    .highlight(id, List.of(new HighlightResult(modifierPrefix, false, CONTEXTS)))
+                    .build());
+
+            var result = datamodelApi.findAll(application, document,
+                    Map.of(modifierPrefix.getValue(), List.of("al")),
+                    new EncodedCursorPagination(null, 20, SortData.unsorted()), HIGHLIGHT, AuthorizationContext.allowAll());
+
+            assertThat(result.getHighlights().get(id)).containsExactly(
+                    new EntityHighlight(modifierPrefix,
+                            new HighlightProperty.AttributeProperty(INVOICE_AUDIT_METADATA.getName(),
+                                    new HighlightProperty.AttributeProperty(AttributeName.of("last_modified_by"),
+                                            new HighlightProperty.AttributeProperty(AttributeName.of("name")))),
+                            false, CONTEXTS)
+            );
+        }
+
+        @Test
+        void dropsHighlightsOfRowBeyondPage() {
+            // The query engine is asked for one row more than the page size, to detect a next page
+            var onPage = EntityId.of(UUID.randomUUID());
+            var beyondPage = EntityId.of(UUID.randomUUID());
+            mockFindAll(SliceData.builder()
+                    .entity(person(onPage))
+                    .entity(person(beyondPage))
+                    .highlight(onPage, List.of(new HighlightResult(NAME_PREFIX, false, CONTEXTS)))
+                    .highlight(beyondPage, List.of(new HighlightResult(NAME_PREFIX, false, CONTEXTS)))
+                    .build());
+            Mockito.doReturn(ItemCount.exact(2)).when(queryEngine).count(any(), any(), any());
+
+            var result = datamodelApi.findAll(APPLICATION, PERSON, SEARCH_PARAMS,
+                    new EncodedCursorPagination(null, 1, SortData.unsorted()), HIGHLIGHT, AuthorizationContext.allowAll());
+
+            assertThat(result.getContent()).hasSize(1);
+            assertThat(result.getHighlights()).containsOnlyKeys(onPage);
         }
     }
 

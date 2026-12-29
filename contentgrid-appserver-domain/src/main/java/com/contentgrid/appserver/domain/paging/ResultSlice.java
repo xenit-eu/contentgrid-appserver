@@ -1,11 +1,14 @@
 package com.contentgrid.appserver.domain.paging;
 
+import com.contentgrid.appserver.domain.EntityHighlight;
 import com.contentgrid.appserver.domain.data.EntityInstance;
+import com.contentgrid.appserver.domain.values.EntityId;
 import com.contentgrid.appserver.domain.values.ItemCount;
 import com.contentgrid.hateoas.pagination.api.Pagination;
 import com.contentgrid.hateoas.pagination.api.PaginationControls;
 import com.contentgrid.hateoas.pagination.api.Slice;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import lombok.NonNull;
 import lombok.Value;
@@ -15,6 +18,8 @@ public class ResultSlice implements Slice<EntityInstance> {
     List<? extends EntityInstance> entities;
 
     PaginationControls controls;
+
+    Map<EntityId, List<EntityHighlight>> highlights;
 
     @NonNull
     ItemCount totalItemCount;

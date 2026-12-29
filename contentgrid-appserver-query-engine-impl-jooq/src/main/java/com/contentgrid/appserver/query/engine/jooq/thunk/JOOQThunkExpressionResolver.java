@@ -1,7 +1,6 @@
 package com.contentgrid.appserver.query.engine.jooq.thunk;
 
 import static com.contentgrid.appserver.query.engine.jooq.JOOQUtils.generateFTSCondition;
-import static java.util.Locale.ENGLISH;
 
 import com.contentgrid.appserver.application.model.Application;
 import com.contentgrid.appserver.application.model.Entity;
@@ -10,6 +9,8 @@ import com.contentgrid.appserver.query.engine.api.exception.InvalidThunkExpressi
 import com.contentgrid.appserver.query.engine.api.thunx.expression.SearchComparison;
 import com.contentgrid.appserver.query.engine.api.thunx.expression.SearchComparison.ContentGridPrefixSearch;
 import com.contentgrid.appserver.query.engine.jooq.JOOQUtils;
+import com.contentgrid.appserver.query.engine.jooq.thunk.JOOQSymbolicReferenceResolver.Highlight;
+import com.contentgrid.thunx.predicates.model.Comparison;
 import com.contentgrid.thunx.predicates.model.FunctionExpression;
 import com.contentgrid.thunx.predicates.model.FunctionExpression.Operator;
 import com.contentgrid.thunx.predicates.model.ListValue;
@@ -24,6 +25,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
@@ -54,6 +56,53 @@ public class JOOQThunkExpressionResolver {
                 DSL.condition((Field<Boolean>) expression.accept(VISITOR, ctx)));
     }
 
+    /**
+     * @param limit the maximum number of related entities to highlight, when the match is over a relation
+     * @return empty when the kind of match can't be highlighted
+     */
+    public Optional<ResolvedHighlight> resolveHighlight(ThunkExpression<Boolean> matchExpression, JOOQContext context,
+            int limit) {
+        // A filter produces terms of one kind on one attribute path, so the first term decides how to highlight.
+        // Its column and locale are the same for every term.
+        var terms = disjuncts(matchExpression);
+        if (!(terms.getFirst() instanceof FunctionExpression<?> first)
+                || !(first.getTerms().getFirst() instanceof SymbolicReference attribute)) {
+            return Optional.empty();
+        }
+        return context.wrapJoinsForHighlight(attribute.getPath(), ctx -> switch (first) {
+            case SearchComparison.ContentGridFullTextSearch fts -> {
+                var column = fts.getLeftTerm().accept(VISITOR, ctx);
+                var values = rightTerms(terms, ctx);
+                var language = JOOQUtils.ftsLanguage(fts.getLocale());
+                yield new Highlight(JOOQUtils.headline(column, values, language),
+                        JOOQUtils.fullTextMatchesAny(column, values, language));
+            }
+            case ContentGridPrefixSearch prefix -> {
+                var marked = JOOQUtils.prefixHighlight((Field<String>) prefix.getLeftTerm().accept(VISITOR, ctx),
+                        rightTerms(terms, ctx));
+                // Only null when none of the prefixes match
+                yield new Highlight(marked, marked.isNotNull());
+            }
+            // Exact matches compare the whole value, and are a single term
+            case FunctionExpression<?> f when f.getOperator() == Operator.EQUALS || f.getOperator() == Operator.IN ->
+                    new Highlight(JOOQUtils.highlightAll((Field<String>) f.getTerms().getFirst().accept(VISITOR, ctx)),
+                            DSL.condition((Field<Boolean>) f.accept(VISITOR, ctx)));
+            default -> null;
+        }, limit);
+    }
+
+    private static List<ThunkExpression<?>> disjuncts(ThunkExpression<?> expression) {
+        if (expression instanceof FunctionExpression<?> f && f.getOperator() == Operator.OR) {
+            return f.getTerms().stream().flatMap(t -> disjuncts(t).stream()).toList();
+        }
+        return List.of(expression);
+    }
+
+    private static List<Field<String>> rightTerms(List<ThunkExpression<?>> terms, JOOQContext context) {
+        return terms.stream()
+                .map(t -> (Field<String>) ((Comparison) t).getRightTerm().accept(VISITOR, context))
+                .toList();
+    }
 
     @Slf4j
     @RequiredArgsConstructor
@@ -314,7 +363,7 @@ public class JOOQThunkExpressionResolver {
                             var rightField = JOOQUtils.prefixSearchNormalize(right);
 
                             var locale = contentGridFullTextSearch.getLocale();
-                            var language = locale.getDisplayLanguage(ENGLISH);
+                            var language = JOOQUtils.ftsLanguage(locale);
 
                             yield generateFTSCondition(leftField, rightField, language);
                         }
@@ -466,6 +515,12 @@ public class JOOQThunkExpressionResolver {
             return symbolicReferenceResolver.wrapJoins(resolver ->
                     conditionFunction.apply(new JOOQContext(resolver))
             );
+        }
+
+        private Optional<ResolvedHighlight> wrapJoinsForHighlight(List<PathElement> path,
+                Function<JOOQContext, Highlight> highlightFunction, int limit) {
+            return symbolicReferenceResolver.wrapJoinsForHighlight(path,
+                    resolver -> highlightFunction.apply(new JOOQContext(resolver)), limit);
         }
     }
 }

@@ -2,6 +2,7 @@ package com.contentgrid.appserver.domain;
 
 import com.contentgrid.appserver.application.model.Application;
 import com.contentgrid.appserver.application.model.Entity;
+import com.contentgrid.appserver.application.model.HasAttributes;
 import com.contentgrid.appserver.application.model.attributes.Attribute;
 import com.contentgrid.appserver.application.model.attributes.CompositeAttribute;
 import com.contentgrid.appserver.application.model.attributes.MultivalueAttribute;
@@ -13,8 +14,10 @@ import com.contentgrid.appserver.application.model.searchfilters.AttributeSearch
 import com.contentgrid.appserver.application.model.searchfilters.BaseAttributeSearchFilter;
 import com.contentgrid.appserver.application.model.searchfilters.FullTextSearchAttributeSearchFilter;
 import com.contentgrid.appserver.application.model.searchfilters.SearchFilter;
+import com.contentgrid.appserver.application.model.searchfilters.flags.HighlightSearchFilterFlag;
 import com.contentgrid.appserver.application.model.propertypath.AttributePath;
 import com.contentgrid.appserver.application.model.propertypath.PropertyPathResolver;
+import com.contentgrid.appserver.application.model.propertypath.PropertyPathResolver.AttributeResolutionResult;
 import com.contentgrid.appserver.application.model.values.FilterName;
 import com.contentgrid.appserver.application.model.propertypath.PropertyPath;
 import com.contentgrid.appserver.domain.data.type.DataType;
@@ -43,8 +46,11 @@ import lombok.experimental.UtilityClass;
 @UtilityClass
 public class ThunkExpressionGenerator {
 
-    static ThunkExpression<Boolean> from(Application application, Entity entity, Map<String, List<String>> params) {
-        List<ThunkExpression<Boolean>> expressions = new ArrayList<>();
+    /**
+     * Resolve the search parameters in the parameter map
+     */
+    static List<ResolvedSearchParameter> resolve(Application application, Entity entity, Map<String, List<String>> params) {
+        List<ResolvedSearchParameter> resolvedParameters = new ArrayList<>();
         var variableGenerator = new VariableGenerator();
         var collector = new ValidationExceptionCollector<>(InvalidFilterParameterException.class);
 
@@ -62,9 +68,9 @@ public class ThunkExpressionGenerator {
 
                 // currently only handle attribute search filters
                 if (searchFilter instanceof BaseAttributeSearchFilter attributeSearchFilter) {
-                    var attribute = application.getPropertyPathResolver()
-                            .resolveAttribute(entity.getName(), attributeSearchFilter.getAttributePath())
-                            .getAttribute();
+                    var resolution = application.getPropertyPathResolver()
+                            .resolveAttribute(entity.getName(), attributeSearchFilter.getAttributePath());
+                    var attribute = resolution.getAttribute();
                     List<Scalar<?>> parsedValues = new ArrayList<>();
 
                     for (String value : entry.getValue()) {
@@ -77,28 +83,59 @@ public class ThunkExpressionGenerator {
                     }
 
                     if (!parsedValues.isEmpty()) {
-                        expressions.add(createExpression(variableGenerator, application, entity, attributeSearchFilter,
-                                parsedValues));
+                        ThunkExpression<Boolean> expression = createExpression(
+                                variableGenerator, application, entity,
+                                attributeSearchFilter, parsedValues
+                        );
+                        resolvedParameters.add(new ResolvedSearchParameter(searchFilter.getName(),
+                                attributeSearchFilter.getAttributePath(),
+                                expression,
+                                attributeSearchFilter.hasFlag(HighlightSearchFilterFlag.class)
+                                        && !isIgnored(application, resolution))
+                        );
                     }
                 }
             }
         });
         collector.rethrow();
+        return resolvedParameters;
+    }
 
+    /**
+     * Whether the resolved attribute or any composite attribute containing it is ignored
+     */
+    private static boolean isIgnored(Application application, AttributeResolutionResult resolution) {
+        HasAttributes container = application.getRequiredEntityByName(resolution.getEntityName());
+        for (var path = resolution.getPath(); path != null; path = path.getRest()) {
+            var attribute = container.getAttributeByName(path.getFirst()).orElseThrow();
+            if (attribute.isIgnored()) {
+                return true;
+            }
+            if (attribute instanceof CompositeAttribute composite) {
+                container = composite;
+            }
+        }
+        return false;
+    }
+
+    static ThunkExpression<Boolean> conjunction(List<ResolvedSearchParameter> resolvedParameters) {
         // If no valid expressions were created, return a "true" expression
-        if (expressions.isEmpty()) {
+        if (resolvedParameters.isEmpty()) {
             return Scalar.of(true);
         }
 
         // If there's only one expression, return it
-        if (expressions.size() == 1) {
-            return expressions.getFirst();
+        if (resolvedParameters.size() == 1) {
+            return resolvedParameters.getFirst().expression();
         }
 
         // Otherwise, create a conjunction (AND) of all expressions
-        return LogicalOperation.conjunction(expressions.stream());
+        return LogicalOperation.conjunction(resolvedParameters.stream().map(ResolvedSearchParameter::expression));
     }
 
+    static ThunkExpression<Boolean> from(Application application, Entity entity, Map<String, List<String>> params) {
+        return conjunction(resolve(application, entity, params));
+    }
 
     private static Scalar<?> parseValueToScalar(Attribute attribute, String value) {
         return switch (attribute) {
